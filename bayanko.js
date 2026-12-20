@@ -91,7 +91,404 @@
 
   // historical background for the economy: [inflation target, growth]
   // Approximate annual CPI inflation: 1970 ~14%, 1971 ~21%, 1972 ~8%, 1973 ~16%.
-  BK.ECONOMY = {1970: [14, 3.8], 1971: [21, 5.4], 1972: [8, 5.4], 1973: [16, 8.9], 1974: [30, 3.6]};
+  // [inflation target, GDP growth target] by year; approximate historical figures
+  BK.ECONOMY = {1970: [14, 3.8], 1971: [21, 5.4], 1972: [8, 5.4], 1973: [16, 8.9], 1974: [34, 3.6],
+    1975: [7, 5.6], 1976: [9, 8.8], 1977: [10, 5.6], 1978: [7, 5.2], 1979: [17, 5.6], 1980: [18, 5.1],
+    1981: [13, 3.4], 1982: [10, 3.6], 1983: [10, 1.9], 1984: [50, -7.3], 1985: [23, -7.3], 1986: [1, 3.4]};
+
+  // Washington's baseline support for Marcos: Nixon and Ford, Carter's human-rights
+  // policy, Reagan's embrace, then the slow abandonment of 1984-86.
+  BK.usBaseline = function (Y) {
+    if (Y <= 1976) return 72;
+    if (Y <= 1980) return 58;
+    if (Y <= 1983) return 80;
+    if (Y == 1984) return 66;
+    if (Y == 1985) return 52;
+    return 40;
+  };
+
+  // months per turn: monthly in the crises, quarterly in the long martial-law years
+  BK.turnMonths = function (Q) {
+    if (Q.demo) return 3;
+    if (!Q.martial_law) return 1;
+    var d = Q.year * 100 + Q.month;
+    return (d >= 197212 && d < 198306) ? 3 : 1;
+  };
+  BK.advance = function (Q) {
+    var n = BK.turnMonths(Q);
+    for (var i = 0; i < n; i++) BK.month(Q);
+  };
+
+  BK.addMonths = function (d, n) {
+    var y = Math.floor(d / 100), m = d % 100 - 1 + n;
+    y += Math.floor(m / 12); m = ((m % 12) + 12) % 12;
+    return y * 100 + m + 1;
+  };
+  BK.dateName = function (d) {
+    return ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
+      'October', 'November', 'December'][d % 100] + ' ' + Math.floor(d / 100);
+  };
+
+  // Called once, when martial law takes hold. Translates the open-politics
+  // world of 1970-72 into the starting position of the long struggle.
+  BK.startMartialLaw = function (Q) {
+    if (Q.phase2) return;
+    Q.phase2 = 1;
+    Q.martial_law = 1;
+    Q.ml_date = Q.year * 100 + Q.month;
+    Q.regime_strength = BK.clamp(78 + (Q.afp_loyalty - 60) / 4 - (Q.resist_score - 45) / 3, 60, 92);
+    Q.moderate_opposition = BK.clamp((Q.pro_democracy - 30) / 2 + Q.opposition_unity / 4 + (Q.escaped ? 5 : 0), 8, 45);
+    Q.nd_mass_base = BK.clamp(8 + Q.student_mobilization / 6 + (Q.cpp_militancy - 40) / 5 + (Q.nd_prep || 0) / 3, 5, 40);
+    Q.repression = 62;
+    Q.military_reform = 0;
+    Q.church_relation = BK.clamp(Q.church_relation, 10, 60);
+    Q.us_pressure = 0;
+    Q.detainees = 8000;
+    Q.lp_org = BK.clamp(25 + (100 - Q.dissent_percent) / 5 + (Q.escaped ? 10 : 0) + (Q.lp_underground ? 5 : 0), 10, 60);
+    Q.nd_cadres = BK.clamp(25 + (Q.nd_prep || 0) / 2 + (Q.escaped ? 10 : 0), 10, 70);
+    Q.nd_unity = Q.nd_unity || 60;
+    Q.marcos_health = 90;
+    Q.regime_name = 'New Society';
+    Q.np_machine = 16;
+    Q.poll_watchers = 0;
+    Q.press_strength = 5;
+    Q.habeas_suspended = 1;
+    Q.aquino_detained = Q.escaped ? 0 : 1;
+    Q.diokno_detained = Q.escaped ? 0 : 1;
+    if (Q.escaped && Q.campaign == 'lp') { Q.aquino_detained = 0; }
+    BK.log(Q, 'Martial law. The long struggle begins.');
+  };
+
+  // People power: can the opposition bring the regime down?
+  BK.peoplePower = function (Q) {
+    var pp = Q.moderate_opposition * 0.35 + Q.church_relation * 0.2 + Q.military_reform * 0.2 +
+      (100 - Q.us_backing_marcos) * 0.1 + Q.opposition_unity * 0.1 - Q.regime_strength * 0.15 +
+      Q.nd_mass_base * 0.05 + (Q.nd_in_1986 ? 7 : 0) + (Q.cory_candidate ? 4 : 0) + (Q.namfrel_ok ? 3 : 0) +
+      (Q.campaign == 'nd' ? -3 : 0);
+    Q.pp_score = Math.round(pp);
+    return Q.pp_score;
+  };
+
+  // Decide how the regime ends. kind: 'early' (a collapse before 1986) or 'snap'.
+  BK.finalOutcome = function (Q, kind) {
+    var pp = BK.peoplePower(Q);
+    var threshold = ({early: 67, snap: 65, succession: 64, end: 65}[kind] || 65) + (Q.campaign == 'nd' ? 1.5 : 4) * (Q.difficulty || 0);
+    var out;
+    if (pp >= threshold) {
+      if (Q.military_reform >= 70 && Q.moderate_opposition < 50) out = 'junta';
+      else if (Q.nd_mass_base >= Q.moderate_opposition + 15 && Q.npa_strength >= 15000 && !Q.nd_in_1986) out = 'revolution';
+      else out = 'transition';
+    } else {
+      if (Q.military_reform >= 65) out = 'junta';
+      else if (Q.npa_strength >= 25000 && Q.nd_mass_base >= 60) out = 'civil_war';
+      else out = 'survives';
+    }
+    Q.outcome = out;
+    // translate into an ending for the campaign being played
+    if (Q.campaign == 'lp') {
+      if (out == 'transition') Q.ending = (Q.lp_org >= 45 && Q.opposition_unity >= 60) ? 'lp_restoration' : 'edsa';
+      else if (out == 'revolution') Q.ending = 'lp_revolution';
+      else if (out == 'junta') Q.ending = 'junta';
+      else if (out == 'civil_war') Q.ending = 'long_war';
+      else Q.ending = 'marcos_survives';
+    } else {
+      if (out == 'transition') Q.ending = Q.nd_in_1986 ? 'nd_coalition' : 'nd_sidelined';
+      else if (out == 'revolution') Q.ending = 'nd_revolution';
+      else if (out == 'junta') Q.ending = 'junta';
+      else if (out == 'civil_war') Q.ending = 'nd_stalemate';
+      else Q.ending = (Q.nd_mass_base < 15 && Q.nd_cadres < 20) ? 'nd_crushed' : 'nd_stalemate';
+    }
+    if (kind == 'early' && (out == 'transition' || out == 'revolution')) Q.early_fall = 1;
+    Q.end_date = Q.year * 100 + Q.month;
+    Q.end_date_disp = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][Q.month] + ' ' + Q.year;
+    return out;
+  };
+
+  // piecewise-linear historical baseline; points are [yyyymm, value]
+  BK.path = function (pts, d) {
+    var m = function (x) { return Math.floor(x / 100) * 12 + (x % 100); };
+    var t = m(d);
+    if (t <= m(pts[0][0])) return pts[0][1];
+    for (var i = 1; i < pts.length; i++) {
+      if (t <= m(pts[i][0])) {
+        var t0 = m(pts[i - 1][0]), t1 = m(pts[i][0]);
+        return pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * (t - t0) / (t1 - t0);
+      }
+    }
+    return pts[pts.length - 1][1];
+  };
+  // Where history would have taken each force; players push them above or below.
+  BK.BASE = {
+    moderate_opposition: [[197210, 22], [197601, 14], [197804, 24], [198101, 28], [198307, 30], [198602, 36]],
+    church_relation: [[197210, 30], [197403, 38], [197801, 45], [198101, 50], [198307, 52], [198602, 56]],
+    nd_mass_base: [[197210, 15], [197601, 22], [198001, 32], [198307, 42], [198602, 52]],
+    opposition_unity: [[197210, 40], [197804, 45], [198101, 38], [198307, 42], [198512, 52]],
+    military_reform: [[198112, 0], [198307, 10], [198503, 30], [198602, 42]],
+    lp_org: [[197210, 30], [198307, 30], [198602, 40]],
+    nd_cadres: [[197210, 35], [197712, 30], [198602, 45]]
+  };
+  BK.drift = function (Q, k, rate) {
+    var d = Q.year * 100 + Q.month;
+    var target = BK.path(BK.BASE[k], d);
+    if (k == 'moderate_opposition' && Q.ninoy_dead) target += 30;
+    if (k == 'church_relation' && Q.ninoy_dead) target += 18;
+    if (k == 'opposition_unity' && Q.ninoy_dead) target += 10;
+    if (k == 'military_reform' && Q.ninoy_dead) target += 5;
+    // monthly turns (1983-86) give the player three times as many actions: pull harder
+    var m = (Q.phase2 && BK.turnMonths(Q) == 1) ? 2.5 : 1;
+    Q[k] += (target - Q[k]) * Math.min(0.5, rate * m);
+  };
+
+
+  // ---------------------------------------------------------------------------
+  // The democratic branch: martial law was stopped, or never came.
+  BK.ELECTIONS = [[197510, 'senate'], [197710, 'president'], [197910, 'senate'], [198110, 'president'],
+    [198310, 'senate'], [198510, 'president'], [198710, 'senate'], [198910, 'president']];
+
+  BK.startDemocracy = function (Q) {
+    if (Q.demo) return;
+    Q.demo = 1;
+    Q.martial_law = 0;
+    Q.habeas_suspended = 0;
+    if (Q.lp_won_1973) {
+      Q.gov_party = 'lp'; Q.president = Q.lp_candidate || 'Gerardo Roxas';
+    } else {
+      Q.gov_party = 'np'; Q.president = Q.parliamentary_path ? 'Ferdinand Marcos' : (Q.np_nominee || 'Gil Puyat');
+    }
+    Q.president_terms = 1;
+    Q.gov_months = 0;
+    Q.exec_title = Q.parliamentary_path ? 'Prime Minister' : 'President';
+    Q.marcos_status = Q.marcos_ousted ? 'ousted' : ((Q.president == 'Ferdinand Marcos') ? 'power' : 'out');
+    Q.democracy_health = BK.clamp(40 + (Q.pro_democracy - 50) / 2 + Q.military_constitutionalism / 4 +
+      Q.press_strength / 10 - Q.ml_plan / 5 + (Q.marcos_ousted ? 10 : 0), 42, 80);
+    Q.auth_threat = BK.clamp(Q.ml_plan * 0.5 + Q.afp_loyalty / 5 + (Q.president == 'Imelda Marcos' ? 15 : 0) +
+      (Q.marcos_status == 'power' ? 25 : 0) - (Q.marcos_ousted ? 15 : 0), 5, 80);
+    Q.gov_approval = 62;
+    Q.nd_mass_base = BK.clamp(10 + Q.student_mobilization / 5 + (Q.cpp_militancy - 40) / 5, 5, 40);
+    Q.nd_cadres = BK.clamp(30 + (Q.nd_prep || 0) / 3, 10, 70);
+    Q.elec_i = 0;
+    Q.next_elec_date = BK.ELECTIONS[0][0];
+    Q.next_elec_type = BK.ELECTIONS[0][1];
+    Q.coup_cooldown = 6;
+    Q.marcos_health = 95;
+    BK.updateDisplays(Q);
+    BK.log(Q, Q.president + ' takes office. The Republic goes on.');
+  };
+
+  BK.monthDem = function (Q) {
+    var Y = Q.year, d = Q.year * 100 + Q.month;
+    var infl = Q.inflation, g = Q.economic_growth, diff = Q.difficulty || 0;
+    Q.gov_months = (Q.gov_months || 0) + 1;
+    // the government's standing: voters tire of any party that governs too long
+    var appTarget = 53 - Q.gov_months / 12 * 1.8 - Math.max(0, infl - 10) * 0.6 + (g - 4) * 1.2;
+    Q.gov_approval += (appTarget - Q.gov_approval) * 0.05;
+    // the press and the officers drift back towards their habits
+    Q.press_strength += (58 - Q.press_strength) * 0.02;
+    Q.military_constitutionalism += (40 - Q.military_constitutionalism) * 0.012;
+    if (Q.marcos_status == 'power') Q.afp_loyalty += (72 - Q.afp_loyalty) * 0.02;
+    else Q.afp_loyalty += (45 - Q.afp_loyalty) * 0.02;
+    // institutions
+    var dhTarget = 48 + (Q.press_strength - 55) / 5 + (Q.military_constitutionalism - 40) / 4 -
+      (Q.auth_threat - 35) / 4 - Q.npa_strength / 3000 - Math.max(0, infl - 12) / 2 +
+      Math.min(5, Q.land_reform_level || 0) * 1.2 + (Q.coups_foiled ? 3 : 0) - Math.max(0, 40 - Q.gov_approval) / 3 -
+      (Q.np_machine - 6) / 2 + (Q.peace_agreement ? 5 : 0) - 3 * diff;
+    Q.democracy_health += (dhTarget - Q.democracy_health) * 0.04;
+    // the authoritarian temptation
+    var marcosFactor = 0;
+    if (Q.marcos_status == 'out' && Q.marcos_health > 40) marcosFactor = Q.marcos_comeback ? 14 : 8;
+    if (Q.marcos_status == 'power') marcosFactor = 26;
+    var authTarget = 27 + marcosFactor + (Q.afp_loyalty - 45) / 2 + Q.npa_strength / 2500 + Q.mindanao_tension / 6 - 5 * (Q.coups_foiled || 0) +
+      Math.max(0, 45 - Q.gov_approval) / 1.5 - (Q.military_constitutionalism - 40) / 2 - (Q.democracy_health - 50) / 3 +
+      (Q.president == 'Imelda Marcos' ? 12 : 0) + 4 * diff;
+    Q.auth_threat += (authTarget - Q.auth_threat) * 0.05 + (Math.random() - 0.5) * 1.5;
+    // the legal left and the guerrillas
+    Q.nd_mass_base += (18 + (100 - Q.democracy_health) / 5 + Math.max(0, infl - 10) / 2 - Q.nd_mass_base) * 0.03;
+    var npaGrowth = 0.008 + Q.nd_mass_base / 8000 + Math.max(0, 55 - Q.democracy_health) / 2500 -
+      Math.min(4, Q.land_reform_level || 0) / 400 - (Q.peace_talks ? 0.008 : 0);
+    npaGrowth *= Math.max(0, 1 - Q.npa_strength / 32000);
+    Q.npa_strength *= (1 + Math.max(-0.005, npaGrowth));
+    if (!Q.peace_agreement) Q.npa_strength = Math.max(Q.npa_strength, 400);
+    Q.mindanao_tension += (35 - Q.mindanao_tension) * 0.02 - (Q.mindanao_peace ? 0.3 : 0);
+    if (Y >= 1979) Q.marcos_health -= 0.5;
+    if (Q.coup_cooldown > 0) Q.coup_cooldown -= 1;
+    Q.coup_threshold = 57 + 5 * (Q.coups_foiled || 0);
+    Q.inflation_mod = (Q.inflation_mod || 0) * 0.97;
+    Q.growth_mod = (Q.growth_mod || 0) * 0.97;
+    // patronage follows whoever holds Malacañang
+    Q.np_machine += ((Q.gov_party == 'np' ? 12 : 4) - Q.np_machine) * 0.05;
+    // voters punish or reward the governing party; old loyalties pull the rest back
+    var swing = (Q.gov_party == 'lp' ? 1 : -1) * (Q.gov_approval - 50) * 0.3;
+    for (var i = 0; i < Q.regions.length; i++) {
+      var r = Q.regions[i];
+      if (Q[r + '_lp0'] === undefined) { Q[r + '_lp0'] = Q[r + '_lp']; Q[r + '_np0'] = Q[r + '_np']; }
+      Q[r + '_lp'] += (Q[r + '_lp0'] + swing - Q[r + '_lp']) * 0.04;
+      Q[r + '_np'] += (Q[r + '_np0'] - swing - Q[r + '_np']) * 0.04;
+      Q[r + '_other'] += (Q.nd_legal_party ? (Q.nd_mass_base - 25) / 400 : 0);
+    }
+    BK.applySwings(Q);
+    BK.dissent(Q);
+    if (Q.dissent_percent > 30) Q.lp_swing -= (Q.dissent_percent - 30) / 40;
+    ['democracy_health', 'auth_threat', 'gov_approval', 'nd_mass_base', 'nd_cadres', 'marcos_health'].forEach(function (k) {
+      Q[k] = BK.clamp(Q[k], 0, 100);
+    });
+  };
+
+  // the end of the decade, in a democracy
+  BK.demoOutcome = function (Q) {
+    var dh = Q.democracy_health;
+    if (Q.campaign == 'lp') {
+      if (dh >= 68 && Q.auth_threat < 38) Q.ending = 'consolidated';
+      else if (dh >= 46) Q.ending = 'fragile';
+      else Q.ending = 'hollow';
+    } else {
+      if (Q.peace_agreement) Q.ending = 'nd_peace';
+      else if (Q.nd_legal_party && Q.nd_mass_base >= 45 && (Q.nd_senators || 0) >= 1) Q.ending = 'nd_legal_power';
+      else if (Q.npa_strength >= 12000 && dh < 48) Q.ending = 'nd_people_war';
+      else Q.ending = 'nd_long_road';
+    }
+    Q.outcome = 'democracy';
+    Q.end_date = Q.year * 100 + Q.month;
+    Q.end_date_disp = BK.dateName(Q.end_date);
+    return Q.ending;
+  };
+
+
+  // The end of the decade: the game's horizon, December 1989.
+  BK.endOfDecade = function (Q) {
+    if (Q.demo) return BK.demoOutcome(Q);
+    var out = (Q.npa_strength >= 25000 && Q.nd_mass_base >= 45) ? 'civil_war' : 'survives';
+    Q.outcome = out;
+    if (Q.campaign == 'lp') Q.ending = out == 'civil_war' ? 'long_war' : 'marcos_survives';
+    else Q.ending = (Q.nd_mass_base < 15 && Q.nd_cadres < 20) ? 'nd_crushed' : 'nd_stalemate';
+    Q.end_date = Q.year * 100 + Q.month;
+    Q.end_date_disp = BK.dateName(Q.end_date);
+    return Q.ending;
+  };
+
+  // Does Ninoy survive his homecoming? Not certain either way.
+  BK.ninoyFate = function (Q) {
+    var p = 0.8 + (Q.ver_influence || 50) / 500 - (Q.ninoy_guarantee ? 0.45 : 0) -
+      Math.max(0, 50 - Q.us_backing_marcos) / 200 - (Q.marcos_health < 50 ? 0 : 0.05);
+    p = BK.clamp(p, 0.15, 0.95);
+    Q.ninoy_killed = (Math.random() < p) ? 1 : 0;
+    return Q.ninoy_killed;
+  };
+
+  // Who carries the Nacionalista banner in a democratic presidential election?
+  BK.npNominee = function (Q) {
+    if (Q.gov_party == 'np' && Q.president_terms < 2 && Q.president != 'Ferdinand Marcos') return Q.president;
+    if (Q.marcos_status == 'power') return 'Ferdinand Marcos';
+    if (Q.marcos_status == 'out' && Q.marcos_health > 45 && !Q.ban_marcos_passed && !Q.marcos_ousted &&
+        Q.marcos_comeback) return 'Ferdinand Marcos';
+    var names = ['Gil Puyat', 'Juan Ponce Enrile', 'Jose Roy', 'Salvador Laurel', 'Eduardo Cojuangco Jr.'];
+    var used = Q.np_used || 0;
+    Q.np_used = used + 1;
+    return names[used % names.length];
+  };
+
+  // A national election in the democratic branch.
+  BK.demElection = function (Q, type) {
+    var lpBonus = (Q.gov_party == 'lp' ? 1 : -1) * (Q.gov_approval - 50) / 5 + (Q.lp_cand_bonus || 0);
+    var v = BK.nationalVote(Q, lpBonus);
+    // the legal left takes votes, mostly from the Liberals
+    var nd = Q.nd_legal_party ? BK.clamp(2 + (Q.nd_mass_base - 20) / 4 + (Q.nd_own_candidate ? 3 : 0), 0, 25) : 0;
+    if (Q.nd_backs_lp) { nd = 0; v.lp += 2; }
+    var lp = v.lp - nd * 0.6, np = v.np - nd * 0.4;
+    var tot = lp + np + v.other + nd;
+    Q.el_lp = Math.round(1000 * lp / tot) / 10;
+    Q.el_np = Math.round(1000 * np / tot) / 10;
+    Q.el_nd = Math.round(1000 * nd / tot) / 10;
+    Q.el_other = Math.round((100 - Q.el_lp - Q.el_np - Q.el_nd) * 10) / 10;
+    if (type == 'senate') {
+      var won = BK.senateSeats(Q.el_lp / (Q.el_lp + Q.el_np) * 100, 8);
+      var ndWon = Q.el_nd >= 12 ? 1 : 0;
+      if (ndWon) won = Math.max(0, won - 1);
+      var lpUp = Math.round(Q.senate_lp / 3);
+      Q.senate_lp = BK.clamp(Q.senate_lp - lpUp + won, 0, 24);
+      Q.nd_senators = (Q.nd_senators || 0) + ndWon;
+      Q.senate_other = Math.min(24 - Q.senate_lp, (Q.senate_other || 0) + ndWon);
+      Q.senate_np = 24 - Q.senate_lp - Q.senate_other;
+      Q.el_won = won;
+      if (Q.gov_party == 'lp') Q.gov_approval += (won - 4);
+      else Q.gov_approval += (4 - won);
+    } else {
+      var lpWins = Q.el_lp > Q.el_np;
+      var newParty = lpWins ? 'lp' : 'np';
+      var newPres = lpWins ? Q.lp_pres_candidate : Q.np_pres_candidate;
+      Q.president_terms = (newPres == Q.president) ? Q.president_terms + 1 : 1;
+      Q.prev_president = Q.president;
+      Q.president = newPres;
+      Q.power_changed = (newParty != Q.gov_party) ? 1 : 0;
+      if (newParty != Q.gov_party) Q.gov_months = 0;
+      Q.gov_party = newParty;
+      Q.gov_approval = Math.max(Q.gov_approval, 55);
+      Q.lp_won_last = lpWins ? 1 : 0;
+      var house = BK.houseSeats(Q, lpBonus, 110);
+      Q.house_lp = house.lp; Q.house_np = house.np; Q.house_other = house.other;
+      if (newPres == 'Ferdinand Marcos') { Q.marcos_status = 'power'; Q.auth_threat += 20; Q.democracy_health -= 6; }
+      else if (Q.marcos_status == 'power') { Q.marcos_status = 'out'; }
+    }
+    BK.log(Q, (type == 'senate' ? 'Senate elections' : 'Presidential election') + ': LP ' + Q.el_lp + '%, NP ' + Q.el_np + '%' +
+      (Q.el_nd ? ', left ' + Q.el_nd + '%' : '') + (type == 'senate' ? '' : '. ' + Q.president + ' is elected.'));
+    // schedule the next one
+    Q.elec_i += 1;
+    if (Q.elec_i < BK.ELECTIONS.length) {
+      Q.next_elec_date = BK.ELECTIONS[Q.elec_i][0];
+      Q.next_elec_type = BK.ELECTIONS[Q.elec_i][1];
+    } else {
+      Q.next_elec_date = 999999;
+    }
+    Q.lp_cand_bonus = 0; Q.nd_own_candidate = 0; Q.nd_backs_lp = 0;
+  };
+
+  // One month under the dictatorship.
+  BK.monthML = function (Q) {
+    var Y = Q.year, d = Q.year * 100 + Q.month;
+    var infl = Q.inflation, g = Q.economic_growth;
+    // Washington: lobbying wears off slowly
+    Q.us_pressure = (Q.us_pressure || 0) * 0.98;
+    Q.us_backing_marcos += (BK.usBaseline(Y) + Q.us_pressure - Q.us_backing_marcos) * 0.08;
+    // repression: tracks the perceived threat, restrained by foreign opinion
+    var repTarget = 35 + Q.npa_strength / 1500 + Q.nd_mass_base / 8 + Q.moderate_opposition / 12 -
+      (100 - Q.us_backing_marcos) / 8 + (Q.ver_influence - 40) / 4 - (d >= 198101 ? 8 : 0);
+    Q.repression += (repTarget - Q.repression) * 0.05;
+    Q.detainees = Math.round(Math.max(500, Q.detainees + (Q.repression - 45) * 20 - 60));
+    // the slow forces of history, which players push for a while
+    BK.drift(Q, 'moderate_opposition', 0.05);
+    BK.drift(Q, 'church_relation', 0.04);
+    BK.drift(Q, 'nd_mass_base', 0.04);
+    BK.drift(Q, 'opposition_unity', 0.04);
+    BK.drift(Q, 'lp_org', 0.03);
+    BK.drift(Q, 'nd_cadres', 0.03);
+    if (d >= 198201) BK.drift(Q, 'military_reform', 0.05);
+    // economic pain feeds both oppositions
+    Q.moderate_opposition += Math.max(0, infl - 15) / 500 + Math.max(0, 2 - g) / 120;
+    Q.nd_mass_base += Math.max(0, infl - 10) / 600 + Math.max(0, 2 - g) / 100 + Q.repression / 3000 - (Q.nd_purge || 0) / 40;
+    if (Q.nd_purge) Q.nd_purge = Math.max(0, Q.nd_purge - 0.3);
+    // the New People's Army: from hundreds in 1972 to tens of thousands by 1985
+    var npaGrowth = 0.016 + Q.nd_mass_base / 5000 + Q.repression / 12000 + (Q.nd_cadres - 35) / 6000;
+    // logistic ceiling: the NPA peaked at roughly 25,000 fighters in the mid-1980s
+    npaGrowth *= Math.max(0, 1 - Q.npa_strength / 32000);
+    Q.npa_strength *= (1 + Math.max(-0.02, npaGrowth));
+    if (Q.npa_strength > 32000) Q.npa_strength -= (Q.npa_strength - 32000) * 0.1;
+    // Marcos's health (lupus, kidney disease) worsens from 1979
+    if (Y >= 1979) Q.marcos_health -= 0.5 + (Q.regime_strength < 35 ? 0.2 : 0);
+    BK.peoplePower(Q);
+    Q.pp_needed = 65 + 4 * (Q.difficulty || 0);
+    // the regime itself: consolidation, then decay
+    var delta = (Y <= 1976 ? 0.08 : -0.06) + (g - 4) / 60 - Math.max(0, infl - 12) / 400 -
+      (Q.moderate_opposition - 25) / 400 - (Q.nd_mass_base - 25) / 700 -
+      Math.max(0, Q.church_relation - 45) / 400 - Math.max(0, 60 - Q.us_backing_marcos) / 400 -
+      Q.military_reform / 500 - Math.max(0, 70 - Q.marcos_health) / 400;
+    delta += 0.03 * (Q.difficulty || 0);
+    Q.regime_strength += delta;
+    Q.np_machine = BK.clamp(6 + Q.regime_strength / 7, 0, 20);
+    Q.ml_pretext = BK.clamp(Q.npa_strength / 300 + Q.nd_mass_base / 2, 0, 100);
+    ['regime_strength', 'moderate_opposition', 'nd_mass_base', 'repression', 'military_reform',
+     'church_relation', 'us_backing_marcos', 'lp_org', 'nd_cadres', 'nd_unity', 'marcos_health', 'opposition_unity'].forEach(function (k) {
+      Q[k] = BK.clamp(Q[k], 0, 100);
+    });
+  };
 
   BK.month = function (Q) {
     var Y = Q.year, M = Q.month;
@@ -112,12 +509,39 @@
     }
 
     // ---------- economy ----------
-    var base = BK.ECONOMY[Q.year] || [10, 4];
+    var base = BK.ECONOMY[Q.year] || [8, 4];
+    if (Q.demo) base = [Math.min(base[0], 16) * 0.85, base[1] < 0 ? 1.5 : base[1]];
     var target = base[0] + (Q.inflation_mod || 0) + (Q.rice_crisis ? 3 : 0);
     Q.inflation += (target - Q.inflation) * 0.25;
     Q.economic_growth += (base[1] + (Q.growth_mod || 0) - Q.economic_growth) * 0.3;
     if (Q.year == 1970 && Q.month >= 3 && Q.peso_rate < 6.4) Q.peso_rate = Math.min(6.43, Q.peso_rate + 0.12);
     if (Q.year == 1972 && Q.month == 8 && Q.peso_rate < 6.7) Q.peso_rate = 6.78;
+
+    Q.date = Q.year * 100 + Q.month;
+    if (!Q.demo && Q.year >= 1983 && Q.month >= 10 && Q.peso_rate < 14) Q.peso_rate = 14.0;
+    if (!Q.demo && Q.year == 1984 && Q.peso_rate < 18) Q.peso_rate += 0.35;
+    if (Q.demo && Q.year >= 1983 && Q.peso_rate < 11) Q.peso_rate += 0.08;
+    if (Q.year == 1975 && Q.peso_rate < 7.2) Q.peso_rate = 7.25;
+    if (Q.year == 1980 && Q.peso_rate < 7.5) Q.peso_rate = 7.51;
+    if (Q.demo) {
+      BK.monthDem(Q);
+      BK.clampAll(Q);
+      BK.normalize(Q);
+      if (!Q.poll_records) Q.poll_records = [];
+      Q.poll_records.push({date: new Date(Q.year, Q.month - 1), lp: Q.lp_normalized * 100,
+        np: Q.np_normalized * 100, other: Q.other_normalized * 100});
+      BK.updateDisplays(Q);
+      return;
+    }
+    if (Q.phase2) {
+      BK.monthML(Q);
+      BK.clampAll(Q);
+      if (!Q.ml_records) Q.ml_records = [];
+      Q.ml_records.push({date: new Date(Q.year, Q.month - 1), regime: Q.regime_strength,
+        moderates: Q.moderate_opposition, nd: Q.nd_mass_base});
+      BK.updateDisplays(Q);
+      return;
+    }
 
     // ---------- public mood ----------
     var infl = Q.inflation;
@@ -204,6 +628,23 @@
     Q.pro_democracy_disp = Math.round(Q.pro_democracy);
     Q.marcos_approval_disp = Math.round(Q.marcos_approval);
     Q.months_left = (1973 - Q.year) * 12 + (12 - Q.month);
+    Q.date = Q.year * 100 + Q.month;
+    if (Q.phase2) {
+      Q.regime_disp = Math.round(Q.regime_strength);
+      Q.moderates_disp = Math.round(Q.moderate_opposition);
+      Q.nd_disp = Math.round(Q.nd_mass_base);
+      Q.repression_disp = Math.round(Q.repression);
+      Q.reform_disp = Math.round(Q.military_reform);
+      Q.detainees_disp = Math.round(Q.detainees / 100) * 100;
+      Q.turn_word = BK.turnMonths(Q) == 3 ? 'quarter' : 'month';
+    } else if (Q.demo) {
+      Q.turn_word = 'quarter';
+      Q.gov_party_disp = Q.gov_party == 'lp' ? 'Liberal' : 'Nacionalista';
+      Q.next_elec_disp = Q.next_elec_date < 999999 ? ((Q.next_elec_type == 'senate' ? 'Senate' : 'Presidential') + ', ' + BK.dateName(BK.addMonths(Q.next_elec_date, 1))) : 'none scheduled';
+      Q.approval_disp = Math.round(Q.gov_approval);
+    } else {
+      Q.turn_word = 'month';
+    }
     // the precision of our knowledge of the plot depends on our sources
     if (Q.intel >= 60) {
       Q.ml_plan_known = Q.ml_plan_disp + '%';
