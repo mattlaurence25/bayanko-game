@@ -490,6 +490,49 @@
     });
   };
 
+  // ---------- sandbox ----------
+  BK.SB_ML = ['historical', 'never', 'certain (September 1972)'];
+  BK.SB_US = {40: 'cool (40)', 0: 'historical', 85: 'unconditional (85)'};
+  BK.SB_MIL = {60: 'constitutionalist', 0: 'historical', 20: 'loyal to Marcos'};
+  BK.sandboxDisplay = function (Q) {
+    Q.sb_diff_disp = ['easy', 'normal', 'hard'][(Q.difficulty || 0) + 1];
+    Q.sb_ml_disp = BK.SB_ML[Q.sandbox_ml || 0];
+    Q.sb_us_disp = BK.SB_US[Q.sandbox_us || 0];
+    Q.sb_mil_disp = BK.SB_MIL[Q.sandbox_mil || 0];
+    Q.sb_health_disp = Q.sandbox_health ? 'ailing from the start' : 'historical';
+    Q.sb_funds_disp = '+' + (Q.sandbox_funds || 0);
+  };
+  BK.sandboxApply = function (Q) {
+    Q.resources += Q.sandbox_funds || 0;
+    Q.donations += Math.floor((Q.sandbox_funds || 0) / 3);
+    if (Q.sandbox_us) Q.us_backing_marcos = Q.sandbox_us;
+    if (Q.sandbox_mil == 60) { Q.military_constitutionalism = 60; Q.afp_loyalty = 45; }
+    if (Q.sandbox_mil == 20) { Q.military_constitutionalism = 20; Q.afp_loyalty = 80; }
+    if (Q.sandbox_health) Q.marcos_health = 60;
+    if (Q.sandbox_ml == 1) Q.ml_plan = Math.min(Q.ml_plan, 25);
+    BK.log(Q, 'Sandbox mode: custom starting conditions.');
+  };
+  BK.sandboxTool = function (Q, k, d) {
+    Q[k] = (Q[k] || 0) + d;
+    BK.clampAll(Q);
+    if (k == 'npa_strength' && Q.npa_strength < 0) Q.npa_strength = 0;
+    if (k == 'resources' && Q.resources < 0) Q.resources = 0;
+    if (['regime_strength', 'democracy_health', 'auth_threat', 'marcos_health', 'gov_approval'].indexOf(k) >= 0)
+      Q[k] = BK.clamp(Q[k], 0, 100);
+    BK.updateDisplays(Q);
+    BK.sandboxSummary(Q);
+  };
+  BK.sandboxSummary = function (Q) {
+    var r = function (k) { return Math.round(Q[k] || 0); };
+    Q.sbt1 = (!Q.demo && !Q.martial_law) ? 'Martial law plot: ' + r('ml_plan') + '% · Marcos\'s approval: ' + r('marcos_approval') : '';
+    Q.sbt2 = Q.martial_law ? 'Regime strength: ' + r('regime_strength') + ' · Opposition unity: ' + r('opposition_unity') +
+      ' · Marcos\'s health: ' + r('marcos_health') : '';
+    Q.sbt3 = Q.demo ? 'Democracy: ' + r('democracy_health') + ' · Authoritarian threat: ' + r('auth_threat') +
+      ' (a coup becomes possible at ' + r('coup_threshold') + ') · Government approval: ' + r('gov_approval') : '';
+    Q.sbt4 = 'US support for Marcos: ' + r('us_backing_marcos') + ' · AFP loyalty to Marcos: ' + r('afp_loyalty') +
+      ' · New People\'s Army: ' + r('npa_strength') + ' fighters';
+  };
+
   BK.month = function (Q) {
     var Y = Q.year, M = Q.month;
     // ---------- dates ----------
@@ -591,6 +634,9 @@
     Q.ml_plan += [-0.3, 0.15, 0.3][(Q.difficulty || 0) + 1];
     // exposure fades as the news cycle moves on
     Q.ml_exposed *= 0.94;
+    // sandbox: the player decides whether the plot can succeed
+    if (Q.sandbox && Q.sandbox_ml == 1) Q.ml_plan = Math.min(Q.ml_plan, 25);
+    if (Q.sandbox && Q.sandbox_ml == 2 && Q.date >= 197206) Q.ml_plan = Math.max(Q.ml_plan, 95);
 
     // ---------- electoral drift ----------
     // unpopular governments lose ground, regardless of what the opposition does
