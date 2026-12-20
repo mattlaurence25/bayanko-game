@@ -501,6 +501,8 @@
     Q.sb_mil_disp = BK.SB_MIL[Q.sandbox_mil || 0];
     Q.sb_health_disp = Q.sandbox_health ? 'ailing from the start' : 'historical';
     Q.sb_funds_disp = '+' + (Q.sandbox_funds || 0);
+    Q.sb_npa_disp = {0: 'historical (about 150 fighters)', 2000: 'strong (2,000 fighters)', 8000: 'very strong (8,000 fighters)',
+      20000: 'a people\'s army (20,000 fighters)'}[Q.sandbox_npa || 0];
   };
   BK.sandboxApply = function (Q) {
     Q.resources += Q.sandbox_funds || 0;
@@ -509,15 +511,20 @@
     if (Q.sandbox_mil == 60) { Q.military_constitutionalism = 60; Q.afp_loyalty = 45; }
     if (Q.sandbox_mil == 20) { Q.military_constitutionalism = 20; Q.afp_loyalty = 80; }
     if (Q.sandbox_health) Q.marcos_health = 60;
+    if (Q.sandbox_npa) {
+      Q.npa_strength = Q.sandbox_npa;
+      Q.nd_mass_base = Math.max(Q.nd_mass_base || 0, Math.min(60, 10 + Q.sandbox_npa / 500));
+      Q.cpp_militancy = Math.min(100, (Q.cpp_militancy || 50) + 10);
+    }
     if (Q.sandbox_ml == 1) Q.ml_plan = Math.min(Q.ml_plan, 25);
     BK.log(Q, 'Sandbox mode: custom starting conditions.');
   };
   BK.sandboxTool = function (Q, k, d) {
     Q[k] = (Q[k] || 0) + d;
     BK.clampAll(Q);
-    if (k == 'npa_strength' && Q.npa_strength < 0) Q.npa_strength = 0;
+    if (k == 'npa_strength') Q.npa_strength = BK.clamp(Q.npa_strength, 0, 50000);
     if (k == 'resources' && Q.resources < 0) Q.resources = 0;
-    if (['regime_strength', 'democracy_health', 'auth_threat', 'marcos_health', 'gov_approval'].indexOf(k) >= 0)
+    if (['nd_mass_base', 'regime_strength', 'democracy_health', 'auth_threat', 'marcos_health', 'gov_approval'].indexOf(k) >= 0)
       Q[k] = BK.clamp(Q[k], 0, 100);
     BK.updateDisplays(Q);
     BK.sandboxSummary(Q);
@@ -530,7 +537,7 @@
     Q.sbt3 = Q.demo ? 'Democracy: ' + r('democracy_health') + ' · Authoritarian threat: ' + r('auth_threat') +
       ' (a coup becomes possible at ' + r('coup_threshold') + ') · Government approval: ' + r('gov_approval') : '';
     Q.sbt4 = 'US support for Marcos: ' + r('us_backing_marcos') + ' · AFP loyalty to Marcos: ' + r('afp_loyalty') +
-      ' · New People\'s Army: ' + r('npa_strength') + ' fighters';
+      ' · New People\'s Army: ' + r('npa_strength') + ' fighters · Mass movement: ' + r('nd_mass_base');
   };
 
   BK.month = function (Q) {
@@ -602,6 +609,7 @@
 
     // the communist insurgency
     var growth = 0.025 + Q.cpp_militancy / 2000 + Math.max(0, infl - 10) / 800 - (Q.land_reform_level || 0) / 200;
+    growth *= Math.max(0, 1 - Q.npa_strength / 32000);
     Q.npa_strength *= (1 + growth);
     Q.cpp_militancy += (Q.student_radicalism - 40) / 60;
 
