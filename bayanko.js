@@ -146,6 +146,7 @@
     Q.detainees = 8000;
     Q.lp_org = BK.clamp(25 + (100 - Q.dissent_percent) / 5 + (Q.escaped ? 10 : 0) + (Q.lp_underground ? 5 : 0), 10, 60);
     Q.nd_cadres = BK.clamp(25 + (Q.nd_prep || 0) / 2 + (Q.escaped ? 10 : 0), 10, 70);
+    if (Q.sandbox && Q.sandbox_cadres) Q.nd_cadres = Math.max(Q.nd_cadres, Q.sandbox_cadres);
     Q.nd_unity = Q.nd_unity || 60;
     Q.marcos_health = 90;
     Q.regime_name = 'New Society';
@@ -273,6 +274,7 @@
     Q.gov_approval = 62;
     Q.nd_mass_base = BK.clamp(10 + Q.student_mobilization / 5 + (Q.cpp_militancy - 40) / 5, 5, 40);
     Q.nd_cadres = BK.clamp(30 + (Q.nd_prep || 0) / 3, 10, 70);
+    if (Q.sandbox && Q.sandbox_cadres) Q.nd_cadres = Math.max(Q.nd_cadres, Q.sandbox_cadres);
     Q.elec_i = 0;
     Q.next_elec_date = BK.ELECTIONS[0][0];
     Q.next_elec_type = BK.ELECTIONS[0][1];
@@ -524,6 +526,7 @@
     Q.sb_funds_disp = '+' + (Q.sandbox_funds || 0);
     Q.sb_npa_disp = {0: 'historical (about 150 fighters)', 2000: 'strong (2,000 fighters)', 8000: 'very strong (8,000 fighters)',
       20000: 'a people\'s army (20,000 fighters)'}[Q.sandbox_npa || 0];
+    Q.sb_cadres_disp = {0: 'historical', 50: 'strong (50)', 75: 'very strong (75)', 95: 'an iron party (95)'}[Q.sandbox_cadres || 0];
   };
   BK.sandboxApply = function (Q) {
     Q.resources += Q.sandbox_funds || 0;
@@ -538,14 +541,23 @@
       Q.cpp_militancy = Math.min(100, (Q.cpp_militancy || 50) + 10);
     }
     if (Q.sandbox_ml == 1) Q.ml_plan = Math.min(Q.ml_plan, 25);
+    if (Q.sandbox_cadres) {
+      Q.nd_cadres = Q.sandbox_cadres;
+      Q.nd_prep = Math.max(Q.nd_prep || 0, Q.sandbox_cadres / 2);
+      Q.nd_unity = Math.min(100, (Q.nd_unity || 60) + Q.sandbox_cadres / 10);
+    }
     BK.log(Q, 'Sandbox mode: custom starting conditions.');
+  };
+  // sandbox: the chosen cadre strength survives martial law and history's drift
+  BK.sandboxFloor = function (Q) {
+    if (Q.sandbox && Q.sandbox_cadres) Q.nd_cadres = Math.max(Q.nd_cadres || 0, Q.sandbox_cadres - 15);
   };
   BK.sandboxTool = function (Q, k, d) {
     Q[k] = (Q[k] || 0) + d;
     BK.clampAll(Q);
     if (k == 'npa_strength') { Q.npa_strength = BK.clamp(Q.npa_strength, 0, 50000); BK.frontsReconcile(Q); BK.frontsDisplay(Q); }
     if (k == 'resources' && Q.resources < 0) Q.resources = 0;
-    if (['nd_mass_base', 'regime_strength', 'democracy_health', 'auth_threat', 'marcos_health', 'gov_approval'].indexOf(k) >= 0)
+    if (['nd_mass_base', 'nd_cadres', 'regime_strength', 'democracy_health', 'auth_threat', 'marcos_health', 'gov_approval'].indexOf(k) >= 0)
       Q[k] = BK.clamp(Q[k], 0, 100);
     BK.updateDisplays(Q);
     BK.sandboxSummary(Q);
@@ -558,7 +570,7 @@
     Q.sbt3 = Q.demo ? 'Democracy: ' + r('democracy_health') + ' · Authoritarian threat: ' + r('auth_threat') +
       ' (a coup becomes possible at ' + r('coup_threshold') + ') · Government approval: ' + r('gov_approval') : '';
     Q.sbt4 = 'US support for Marcos: ' + r('us_backing_marcos') + ' · AFP loyalty to Marcos: ' + r('afp_loyalty') +
-      ' · New People\'s Army: ' + r('npa_strength') + ' fighters · Mass movement: ' + r('nd_mass_base');
+      ' · New People\'s Army: ' + r('npa_strength') + ' fighters · Mass movement: ' + r('nd_mass_base') + ' · Party cadres: ' + r('nd_cadres');
   };
 
   BK.month = function (Q) {
@@ -598,6 +610,7 @@
     if (Q.year == 1980 && Q.peso_rate < 7.5) Q.peso_rate = 7.51;
     if (Q.demo) {
       BK.monthDem(Q);
+      BK.sandboxFloor(Q);
       BK.clampAll(Q);
       BK.normalize(Q);
       if (!Q.poll_records) Q.poll_records = [];
@@ -608,6 +621,7 @@
     }
     if (Q.phase2) {
       BK.monthML(Q);
+      BK.sandboxFloor(Q);
       BK.clampAll(Q);
       if (!Q.ml_records) Q.ml_records = [];
       Q.ml_records.push({date: new Date(Q.year, Q.month - 1), regime: Q.regime_strength,
