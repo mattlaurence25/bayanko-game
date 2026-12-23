@@ -495,6 +495,7 @@
     BK.peoplePower(Q);
     Q.pp_needed = 65 + 4 * (Q.difficulty || 0);
     BK.palaceTick(Q);
+    BK.roadTick(Q);
     // the regime itself: consolidation, then decay
     var delta = (Y <= 1976 ? 0.08 : -0.06) + (g - 4) / 60 - Math.max(0, infl - 12) / 400 -
       (Q.moderate_opposition - 25) / 400 - (Q.nd_mass_base - 25) / 700 -
@@ -696,6 +697,7 @@
 
   // derived numbers for the sidebars
   BK.updateDisplays = function (Q) {
+    if (Q.phase2 && BK.roadUpdate) BK.roadUpdate(Q);
     Q.inflation_disp = (Q.inflation || 0).toFixed(1);
     Q.growth_disp = (Q.economic_growth || 0).toFixed(1);
     Q.peso_disp = (Q.peso_rate || 0).toFixed(2);
@@ -1085,7 +1087,7 @@
     BK.FRONTS.forEach(function (fr) { power += Q['f_' + fr.id] * (1 + 0.4 * Q['fs_' + fr.id]) * (0.5 + Q['fb_' + fr.id] / 100); });
     var army = (Q.regime_strength || 50) * 600 + (Q.afp_loyalty || 50) * 250 + (Q.us_backing_marcos || 50) * 200 - (Q.military_reform || 0) * 150;
     var p = BK.clamp((power / Math.max(1, army) - 0.95) * 0.55, 0.03, 0.75);
-    p += (Q.nd_unity - 60) / 300 - 0.04 * (Q.difficulty || 0);
+    p += (Q.nd_unity - 60) / 300 - 0.04 * (Q.difficulty || 0) + (Q.counter_bonus || 0) / 100;
     if (Q.nd_line == 'insurrection') p += 0.06;
     if (Q.nd_line == 'legal') p -= 0.05;
     Q.counter_p = Math.round(BK.clamp(p, 0.02, 0.9) * 100);
@@ -1496,6 +1498,184 @@
     if (!good.length && !bad.length) return 'No measurable effect.';
     return (good.length ? 'Gains: ' + good.join(', ') + '.' : 'No gains.') + (bad.length ? ' Costs: ' + bad.join(', ') + '.' : '');
   };
+  // ===========================================================================
+  // ROADS TO POWER: each side chooses how it means to end the dictatorship.
+  // A road is prepared for years (progress 0-100), then launched as a
+  // three-stage crisis. The crisis score decides between a full victory,
+  // a partial one, and a failure that sets the road back.
+  BK.ROADS = {
+    ballot: {camp: 'lp', name: 'the ballot', title: 'The Ballot', from: 198101,
+      need: function (Q) { var n = [];
+        if ((Q.vote_stage || 0) < 2) n.push('the Clean Elections campaign at its second stage');
+        if (Q.regime_strength > 60) n.push('regime strength 60 or less'); return n; },
+      base: function (Q) { return 6 + (Q.vote_stage || 0) * 6 + (Q.unity_pact ? 8 : 0) + (Q.namfrel_ok ? 5 : 0) +
+        Q.church_relation * 0.2 + Q.moderate_opposition * 0.15 + (100 - Q.us_backing_marcos) * 0.1 - Q.regime_strength * 0.15; },
+      palace: ['Malacañang floods the provinces with money; mayors are told what the result in their town will be.',
+        'Armed men seize ballot boxes in Antique and Pangasinan. A provincial leader of ours is shot dead.',
+        'The Batasan, with the doors locked, proclaims the President the winner.']},
+    barracks: {camp: 'lp', name: 'the barracks', title: 'The Barracks', from: 198201,
+      need: function (Q) { var n = [];
+        if (Q.military_reform < 25) n.push('reformist officers at 25 or more');
+        if (Q.regime_strength > 60) n.push('regime strength 60 or less'); return n; },
+      base: function (Q) { return 6 + Q.military_reform * 0.35 + (Q.lp_mil || 0) * 0.3 + (Q.intel || 0) * 0.1 -
+        (Q.ver_influence || 40) * 0.15 - Q.regime_strength * 0.12 + (100 - Q.us_backing_marcos) * 0.05; },
+      palace: ['General Ver puts the Presidential Security Command on alert and cancels all leave.',
+        'Loyalist marines are moved into Manila by night; tanks take up positions around Malacañang.',
+        'The palace radio announces that a plot has been "smashed", and names officers who are still free.']},
+    streets: {camp: 'lp', name: 'the streets', title: 'The Streets', from: 198101,
+      need: function (Q) { var n = [];
+        if (Q.moderate_opposition < 40) n.push('moderate opposition at 40 or more');
+        if (Q.regime_strength > 60) n.push('regime strength 60 or less'); return n; },
+      base: function (Q) { return 0 + Q.moderate_opposition * 0.35 + Q.church_relation * 0.15 + Q.opposition_unity * 0.1 +
+        (Q.left_relation >= 50 ? Q.nd_mass_base * 0.1 : 0) + Q.military_reform * 0.1 - Q.repression * 0.12 - Q.regime_strength * 0.1; },
+      palace: ['A curfew is declared in Metro Manila; strikers are told to return to work or lose their jobs.',
+        'Troops take up positions on the bridges over the Pasig; the Metrocom is issued live ammunition.',
+        'The President appears on television: he will "not hesitate to use force".']},
+    washington: {camp: 'lp', name: 'Washington', title: 'Washington', from: 198101,
+      need: function (Q) { var n = [];
+        if ((Q.wash_stage || 0) < 3) n.push('the Washington campaign at its third stage');
+        if (Q.us_backing_marcos > 65) n.push('US backing for Marcos 65 or less'); return n; },
+      base: function (Q) { return 2 + (Q.wash_stage || 0) * 7 + (100 - Q.us_backing_marcos) * 0.25 + (Q.us_relation || 50) * 0.1 -
+        Q.regime_strength * 0.15 + (Q.marcos_health < 50 ? 8 : 0); },
+      palace: ['Malacañang\'s lobbyists swarm Capitol Hill: the bases, the communists, the domino theory.',
+        'The President tells American television that without him the Philippines will be another Vietnam.',
+        'The First Lady flies to Washington with gifts, and the White House receives her.']},
+    insurrection: {camp: 'nd', name: 'urban insurrection', title: 'The Insurrection', from: 198201,
+      need: function (Q) { var n = [];
+        if (Q.nd_mass_base < 45) n.push('mass base at 45 or more');
+        if (Q.regime_strength > 60) n.push('regime strength 60 or less'); return n; },
+      base: function (Q) { return 2 + Q.nd_mass_base * 0.35 + Q.nd_cadres * 0.15 + Math.min(10, Q.npa_strength / 2000) -
+        Q.repression * 0.12 - Q.regime_strength * 0.15 + (Q.nd_unity - 50) * 0.1; },
+      palace: ['Marines are brought in from Fort Bonifacio; the Metrocom raids the union offices.',
+        'Helicopters over Tondo; soldiers go house to house in Sampaloc.',
+        'The Presidential Security Command digs in around Malacañang, and the palace announces it will fight.']},
+    legal: {camp: 'nd', name: 'the broad front', title: 'The Broad Front', from: 198301,
+      need: function (Q) { var n = [];
+        if (Q.left_relation < 50) n.push('ties with the moderates at 50 or more');
+        if (Q.opposition_unity < 45) n.push('opposition unity at 45 or more'); return n; },
+      base: function (Q) { return 4 + Q.left_relation * 0.25 + Q.opposition_unity * 0.15 + Q.nd_mass_base * 0.2 +
+        Q.moderate_opposition * 0.1 - Q.regime_strength * 0.15; },
+      palace: ['The palace offers the moderates a deal: elections, if they drop the communists.',
+        'The Ministry of Information calls the opposition "a front for the CPP"; the embassy asks questions.',
+        'Ver warns that "communist infiltrators" in the crowds will be dealt with.']}
+  };
+  BK.roadUpdate = function (Q) {
+    if (Q.campaign == 'nd') {
+      var r = ['ppw', 'insurrection', 'legal'].indexOf(Q.nd_line) >= 0 ? Q.nd_line : '';
+      if (r != Q.road) { if (Q.road) Q.rd = (Q.rd || 0) * 0.4; Q.road = r; }
+    }
+    var R = BK.ROADS[Q.road];
+    Q.rd = BK.clamp(Q.rd || 0, 0, 100);
+    Q.rd_disp = Math.round(Q.rd);
+    Q.road_name = R ? R.name : (Q.road == 'ppw' ? 'protracted people\'s war' : 'none yet');
+    Q.rd_can = 0;
+    if (!R) { Q.rd_need = Q.road == 'ppw' ? 'Launched by the strategic counteroffensive.' : ''; return; }
+    var n = R.need(Q);
+    if (Q.rd < 100) n.unshift('preparation at 100 (now ' + Math.round(Q.rd) + ')');
+    if (Q.date < R.from) n.push('not before ' + BK.dateName(R.from));
+    if (Q.date < (Q.cr_cool_until || 0)) n.push('time to recover from the last attempt (until ' + BK.dateName(Q.cr_cool_until) + ')');
+    if (Q.cr_on) n.push('a crisis already under way');
+    Q.rd_can = n.length ? 0 : 1;
+    Q.rd_need = n.length ? 'Needs ' + n.join('; ') + '.' : 'Ready.';
+  };
+  // the rest of our work feeds the road we have chosen
+  BK.roadTick = function (Q) {
+    if (!Q.road || Q.road == 'ppw' || Q.cr_on) return;
+    var g = {
+      ballot: 0.15 + (Q.vote_stage || 0) * 0.12 + Math.max(0, Q.opposition_unity - 40) / 100 + (Q.unity_pact ? 0.2 : 0),
+      barracks: 0.25 + Math.max(0, Q.military_reform - 10) / 50 + (Q.lp_mil || 0) / 100,
+      streets: 0.15 + Math.max(0, Q.moderate_opposition - 25) / 60 + Math.max(0, Q.church_relation - 40) / 120,
+      washington: 0.15 + (Q.wash_stage || 0) * 0.15 + Math.max(0, 60 - Q.us_backing_marcos) / 100,
+      insurrection: 0.2 + Math.max(0, Q.nd_mass_base - 25) / 45 + Math.max(0, Q.nd_cadres - 30) / 90,
+      legal: 0.1 + Math.max(0, Q.left_relation - 40) / 60 + Math.max(0, Q.opposition_unity - 40) / 120
+    }[Q.road] || 0;
+    Q.rd = Math.min(100, (Q.rd || 0) + g * (1 - 0.1 * (Q.difficulty || 0)));
+  };
+  BK.crisisTarget = function (Q) { return [60 + 4 * (Q.difficulty || 0), 45 + 4 * (Q.difficulty || 0)]; };
+  BK.crisisDisplay = function (Q) {
+    var t = BK.crisisTarget(Q);
+    Q.cr_score_disp = Math.round(Q.cr_score || 0);
+    Q.cr_disp = 'Momentum: ' + Q.cr_score_disp + '. Victory needs ' + t[0] + '; a partial victory, ' + t[1] + '.';
+  };
+  BK.crisisStart = function (Q) {
+    var R = BK.ROADS[Q.road];
+    if (!R) return;
+    Q.cr_on = 1; Q.cr_road = Q.road; Q.cr_step = 1; Q.cr_next = Q.date;
+    Q.cr_left = 0; Q.cr_mil = 0; Q.cr_us = 0; Q.cr_blood = 0; Q.cr_mod = 0; Q.cr_peace = 0;
+    Q.cr_score = BK.clamp(R.base(Q) - 2 * (Q.difficulty || 0), 10, 58);
+    Q.cr_palace = '';
+    if (Q.road == 'ballot' || Q.road == 'legal') { Q.snap_called = 1; Q.snap_date = 999912; }
+    Q.month_actions += 1;
+    BK.log(Q, 'We launch the decisive struggle: ' + R.title + '.');
+    BK.crisisDisplay(Q);
+  };
+  BK.crisisNext = function (Q) {
+    var R = BK.ROADS[Q.cr_road];
+    var c = BK.clamp(3 + (Q.regime_strength - 35) / 5 + ((Q.ver_influence || 40) - 40) / 15 + 1.5 * (Q.difficulty || 0) +
+      (Q.cr_road == 'barracks' && Q.cr_us ? 1 : 0), 1, 12);
+    Q.cr_score -= c;
+    Q.cr_palace = R.palace[Math.min(2, Q.cr_step - 1)] + ' (Momentum ' + (c >= 0.5 ? '-' + Math.round(c) : 'unchanged') + '.)';
+    Q.cr_step += 1;
+    Q.cr_next = BK.addMonths(Q.date, 1);
+    BK.crisisDisplay(Q);
+  };
+  // dice for a crisis choice: returns 1 on success and sets cr_win
+  BK.crRoll = function (Q, p, win, lose) {
+    Q.cr_win = Math.random() < BK.clamp(p - 0.03 * (Q.difficulty || 0), 0.05, 0.95) ? 1 : 0;
+    Q.cr_score += Q.cr_win ? win : lose;
+    return Q.cr_win;
+  };
+  BK.crisisResolve = function (Q) {
+    var t = BK.crisisTarget(Q), s = Q.cr_score, road = Q.cr_road, lp = Q.campaign == 'lp';
+    Q.cr_tier = s >= t[0] ? 'win' : (s >= t[1] ? 'part' : 'fail');
+    Q.cr_on = 0; Q.cr_end = 0;
+    if (Q.cr_tier != 'fail') {
+      var out = 'transition', end;
+      if (road == 'ballot') end = Q.cr_tier == 'win' ? 'lp_ballot' : 'edsa';
+      else if (road == 'barracks') { end = (Q.cr_tier == 'win' && Q.cr_mil <= 1) ? 'lp_council' : 'junta'; if (end == 'junta') out = 'junta'; }
+      else if (road == 'streets') {
+        if (Q.cr_tier == 'win' && Q.cr_left >= 2 && Q.nd_mass_base >= Q.moderate_opposition) { end = 'lp_revolution'; out = 'revolution'; }
+        else end = Q.cr_tier == 'win' ? 'lp_streets' : 'edsa';
+      }
+      else if (road == 'washington') end = Q.cr_tier == 'win' ? 'lp_deal' : 'edsa';
+      else if (road == 'insurrection') {
+        if (Q.cr_tier == 'win') { end = Q.cr_mod ? 'nd_front_govt' : 'nd_insurrection'; out = Q.cr_mod ? 'transition' : 'revolution'; }
+        else end = 'nd_coalition';
+      }
+      else if (road == 'legal') end = Q.cr_tier == 'win' ? 'nd_front_govt' : 'nd_coalition';
+      Q.ending = end; Q.outcome = out; Q.cr_end = 1; Q.road_won = road;
+      if (Q.date < 198602) Q.early_fall = 1;
+      Q.end_date = Q.date;
+      Q.end_date_disp = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September',
+        'October', 'November', 'December'][Q.month] + ' ' + Q.year;
+      return;
+    }
+    // failure: the road is set back, and the regime takes its revenge
+    Q.cr_fails = (Q.cr_fails || 0) + 1;
+    Q.rd = 35;
+    Q.cr_cool_until = BK.addMonths(Q.date, 18);
+    if (road == 'ballot') { Q.moderate_opposition -= 10; Q.opposition_unity -= 10; Q.regime_strength += 8; }
+    else if (road == 'barracks') { Q.military_reform = Math.max(0, Q.military_reform - 25); Q.lp_mil = 0; Q.ver_influence += 15; Q.repression += 10; Q.lp_org -= 10; }
+    else if (road == 'streets') { Q.repression += 15; Q.moderate_opposition -= 12; Q.regime_strength += 5; Q.church_relation += 5; }
+    else if (road == 'washington') { Q.us_backing_marcos += 20; Q.wash_stage = Math.max(0, (Q.wash_stage || 0) - 1); Q.wash_bonus = Math.max(0, (Q.wash_bonus || 0) / 2); }
+    else if (road == 'insurrection') { Q.nd_cadres -= 20; Q.nd_mass_base -= 12; Q.npa_strength *= 0.85; Q.repression += 15; }
+    else if (road == 'legal') { Q.left_relation -= 15; Q.nd_unity -= 10; Q.opposition_unity -= 5; }
+    BK.clampAll(Q);
+    BK.log(Q, 'The decisive struggle fails: ' + BK.ROADS[road].title + '.');
+  };
+  BK.roadCouncil = function (Q, road) {
+    var F = {ballot: {libertarians: -6, visayan: -4, young_turks: 4}, barracks: {young_turks: -4, libertarians: 8, old_guard: 2},
+      streets: {young_turks: -6, old_guard: 8}, washington: {old_guard: -6, young_turks: 5}};
+    if (Q.road && Q.road != road) Q.rd = (Q.rd || 0) * 0.4;
+    Q.road = road; Q.road_set = 1;
+    var f = F[road] || {};
+    for (var k in f) Q[k + '_dissent'] = Math.max(0, (Q[k + '_dissent'] || 0) + f[k]);
+    if (road == 'washington') Q.left_relation -= 3;
+    if (road == 'streets') Q.left_relation += 2;
+    BK.dissent(Q);
+    BK.roadUpdate(Q);
+  };
+
   // sequels: helpers for the follow-up events
   BK.cxStart = function (Q, k) {
     Q['cx_' + k] = 0;
