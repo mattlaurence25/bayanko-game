@@ -157,6 +157,7 @@
     Q.diokno_detained = Q.escaped ? 0 : 1;
     if (Q.escaped && Q.campaign == 'lp') { Q.aquino_detained = 0; }
     BK.log(Q, 'Martial law. The long struggle begins.');
+    BK.frontsInit(Q);
   };
 
   // People power: can the opposition bring the regime down?
@@ -236,8 +237,14 @@
     if (k == 'military_reform' && Q.ninoy_dead) target += 5;
     // monthly turns (1983-86) give the player three times as many actions: pull harder
     var m = (Q.phase2 && BK.turnMonths(Q) == 1) ? 2.5 : 1;
-    Q[k] += (target - Q[k]) * Math.min(0.5, rate * m);
+    // History moves the baseline; what the player has built on top of it fades only slowly.
+    var tk = k + '_tgt';
+    var prev = (typeof Q[tk] === 'number') ? Q[tk] : target;
+    var next = prev + (target - prev) * Math.min(1, 0.15 * m);
+    Q[k] = next + (Q[k] - prev) * (1 - Math.min(0.5, rate * BK.DRIFT_KEEP * m));
+    Q[tk] = next;
   };
+  BK.DRIFT_KEEP = 0.5;
 
 
   // ---------------------------------------------------------------------------
@@ -272,6 +279,7 @@
     Q.coup_cooldown = 6;
     Q.marcos_health = 95;
     BK.updateDisplays(Q);
+    BK.frontsInit(Q);
     BK.log(Q, Q.president + ' takes office. The Republic goes on.');
   };
 
@@ -305,8 +313,11 @@
     Q.nd_mass_base += (18 + (100 - Q.democracy_health) / 5 + Math.max(0, infl - 10) / 2 - Q.nd_mass_base) * 0.03;
     var npaGrowth = 0.008 + Q.nd_mass_base / 8000 + Math.max(0, 55 - Q.democracy_health) / 2500 -
       Math.min(4, Q.land_reform_level || 0) / 400 - (Q.peace_talks ? 0.008 : 0);
-    npaGrowth *= Math.max(0, 1 - Q.npa_strength / 32000);
-    Q.npa_strength *= (1 + Math.max(-0.005, npaGrowth));
+    if (Q.fronts_on) BK.frontsTick(Q, npaGrowth);
+    else {
+      npaGrowth *= Math.max(0, 1 - Q.npa_strength / 32000);
+      Q.npa_strength *= (1 + Math.max(-0.005, npaGrowth));
+    }
     if (!Q.peace_agreement) Q.npa_strength = Math.max(Q.npa_strength, 400);
     Q.mindanao_tension += (35 - Q.mindanao_tension) * 0.02 - (Q.mindanao_peace ? 0.3 : 0);
     if (Y >= 1979) Q.marcos_health -= 0.5;
@@ -447,7 +458,7 @@
     var infl = Q.inflation, g = Q.economic_growth;
     // Washington: lobbying wears off slowly
     Q.us_pressure = (Q.us_pressure || 0) * 0.98;
-    Q.us_backing_marcos += (BK.usBaseline(Y) + Q.us_pressure - Q.us_backing_marcos) * 0.08;
+    Q.us_backing_marcos += (BK.usBaseline(Y) + Q.us_pressure - (Q.wash_bonus || 0) - Q.us_backing_marcos) * 0.08;
     // repression: tracks the perceived threat, restrained by foreign opinion
     var repTarget = 35 + Q.npa_strength / 1500 + Q.nd_mass_base / 8 + Q.moderate_opposition / 12 -
       (100 - Q.us_backing_marcos) / 8 + (Q.ver_influence - 40) / 4 - (d >= 198101 ? 8 : 0);
@@ -465,16 +476,25 @@
     Q.moderate_opposition += Math.max(0, infl - 15) / 500 + Math.max(0, 2 - g) / 120;
     Q.nd_mass_base += Math.max(0, infl - 10) / 600 + Math.max(0, 2 - g) / 100 + Q.repression / 3000 - (Q.nd_purge || 0) / 40;
     if (Q.nd_purge) Q.nd_purge = Math.max(0, Q.nd_purge - 0.3);
+    // lasting effects of the movement's choices
+    Q.nd_mass_base += 0.02 * (Q.ndf_stage || 0) + (Q.nd_line == 'legal' ? 0.04 : 0) + (Q.nd_line == 'insurrection' ? 0.015 : 0);
+    if (Q.nd_line == 'legal') Q.left_relation = Math.min(100, Q.left_relation + 0.08);
+    if (Q.nd_line == 'insurrection') Q.repression += 0.04;
+    if (Q.unido) Q.opposition_unity += 0.02;
     // the New People's Army: from hundreds in 1972 to tens of thousands by 1985
     var npaGrowth = 0.016 + Q.nd_mass_base / 5000 + Q.repression / 12000 + (Q.nd_cadres - 35) / 6000;
     // logistic ceiling: the NPA peaked at roughly 25,000 fighters in the mid-1980s
-    npaGrowth *= Math.max(0, 1 - Q.npa_strength / 32000);
-    Q.npa_strength *= (1 + Math.max(-0.02, npaGrowth));
-    if (Q.npa_strength > 32000) Q.npa_strength -= (Q.npa_strength - 32000) * 0.1;
+    if (Q.fronts_on) BK.frontsTick(Q, npaGrowth);
+    else {
+      npaGrowth *= Math.max(0, 1 - Q.npa_strength / 32000);
+      Q.npa_strength *= (1 + Math.max(-0.02, npaGrowth));
+      if (Q.npa_strength > 32000) Q.npa_strength -= (Q.npa_strength - 32000) * 0.1;
+    }
     // Marcos's health (lupus, kidney disease) worsens from 1979
     if (Y >= 1979) Q.marcos_health -= 0.5 + (Q.regime_strength < 35 ? 0.2 : 0);
     BK.peoplePower(Q);
     Q.pp_needed = 65 + 4 * (Q.difficulty || 0);
+    BK.palaceTick(Q);
     // the regime itself: consolidation, then decay
     var delta = (Y <= 1976 ? 0.08 : -0.06) + (g - 4) / 60 - Math.max(0, infl - 12) / 400 -
       (Q.moderate_opposition - 25) / 400 - (Q.nd_mass_base - 25) / 700 -
@@ -522,7 +542,7 @@
   BK.sandboxTool = function (Q, k, d) {
     Q[k] = (Q[k] || 0) + d;
     BK.clampAll(Q);
-    if (k == 'npa_strength') Q.npa_strength = BK.clamp(Q.npa_strength, 0, 50000);
+    if (k == 'npa_strength') { Q.npa_strength = BK.clamp(Q.npa_strength, 0, 50000); BK.frontsReconcile(Q); BK.frontsDisplay(Q); }
     if (k == 'resources' && Q.resources < 0) Q.resources = 0;
     if (['nd_mass_base', 'regime_strength', 'democracy_health', 'auth_threat', 'marcos_health', 'gov_approval'].indexOf(k) >= 0)
       Q[k] = BK.clamp(Q[k], 0, 100);
@@ -557,6 +577,7 @@
       var t = Q.timers[i] + '_timer';
       if (Q[t] > 0) Q[t] -= 1;
     }
+    BK.factionTick(Q);
 
     // ---------- economy ----------
     var base = BK.ECONOMY[Q.year] || [8, 4];
@@ -810,6 +831,351 @@
     if (!Q.history) Q.history = [];
     var months = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     Q.history.push(months[Q.month] + ' ' + Q.year + ': ' + text);
+  };
+
+  // ===========================================================================
+  // THE FRONTS: the people's war, region by region.
+  // Each front has fighters (f_), a mass base (fb_), a stage (fs_) and the
+  // army's pressure on it (fa_). The national npa_strength is their sum; any
+  // direct change to npa_strength elsewhere is spread across the fronts.
+  BK.FRONTS = [
+    {id: 'cagayan', name: 'Cagayan Valley and the Cordillera', w: 0.34, afp: 50},
+    {id: 'luzon', name: 'Central and Southern Luzon', w: 0.22, afp: 62},
+    {id: 'bicol', name: 'Bicol', w: 0.10, afp: 45},
+    {id: 'samar', name: 'Samar and the Eastern Visayas', w: 0.14, afp: 40},
+    {id: 'negros', name: 'Negros and Panay', w: 0.08, afp: 42},
+    {id: 'mindanao', name: 'Mindanao', w: 0.12, afp: 46}
+  ];
+  BK.STAGE_CAP = [300, 2200, 5000, 8500];
+  BK.STAGE_NAME = ['no organised guerrillas', 'guerrilla zone', 'guerrilla base', 'regular companies'];
+  BK.frontById = function (id) {
+    for (var i = 0; i < BK.FRONTS.length; i++) if (BK.FRONTS[i].id == id) return BK.FRONTS[i];
+    return BK.FRONTS[0];
+  };
+  // regional conditions that history brought: land grabs, the sugar crash, the war in Mindanao
+  BK.frontMod = function (id, d) {
+    if (id == 'mindanao') return d >= 197801 ? 10 + Math.min(10, (d - 197801) / 100 * 2) : 0;
+    if (id == 'negros') return d >= 198401 ? 15 : (d >= 198001 ? 4 : 0);
+    if (id == 'samar') return d >= 197601 ? 8 : 2;
+    if (id == 'cagayan') return d >= 197601 ? 4 : 6; // the Chico dam fight in the Cordillera
+    if (id == 'luzon') return -4; // closest to Manila and the army
+    return 2;
+  };
+  BK.frontsInit = function (Q) {
+    if (Q.fronts_on) return;
+    Q.fronts_on = 1;
+    var d = Q.year * 100 + Q.month, total = Math.max(150, Q.npa_strength || 150);
+    BK.FRONTS.forEach(function (fr) {
+      var f = Math.round(total * fr.w);
+      Q['f_' + fr.id] = f;
+      Q['fb_' + fr.id] = BK.clamp((Q.nd_mass_base || 15) + BK.frontMod(fr.id, d), 3, 90);
+      Q['fs_' + fr.id] = f >= 2000 ? 2 : (f >= 40 ? 1 : 0);
+      if (f >= 8000) Q['fs_' + fr.id] = 3;
+      Q['fa_' + fr.id] = fr.afp;
+    });
+    Q.fronts_sum = BK.frontsTotal(Q);
+    Q.npa_strength = Q.fronts_sum;
+  };
+  BK.frontsTotal = function (Q) {
+    var s = 0;
+    BK.FRONTS.forEach(function (fr) { s += Q['f_' + fr.id] || 0; });
+    return s;
+  };
+  // spread a change in the national total over the fronts, in proportion to their size
+  BK.frontsReconcile = function (Q) {
+    if (!Q.fronts_on) return;
+    var sum = BK.frontsTotal(Q), diff = (Q.npa_strength || 0) - (Q.fronts_sum || sum);
+    if (Math.abs(diff) >= 1 && sum > 0) {
+      BK.FRONTS.forEach(function (fr) {
+        Q['f_' + fr.id] = Math.max(0, Q['f_' + fr.id] + diff * Q['f_' + fr.id] / sum);
+      });
+    }
+    Q.fronts_sum = BK.frontsTotal(Q);
+    Q.npa_strength = Q.fronts_sum;
+  };
+  // what a front needs to reach its next stage; '' if it can
+  BK.frontNeed = function (Q, id) {
+    var s = Q['fs_' + id], f = Q['f_' + id], b = Q['fb_' + id], need = [];
+    if (s >= 3) return 'This front already fields regular companies.';
+    if (s == 0 && f < 40) need.push('at least 40 fighters');
+    if (s == 1) {
+      if (f < 180) need.push('at least 180 fighters');
+      if (b < 25) need.push('a mass base of 25');
+    }
+    if (s == 2) {
+      if (f < 1500) need.push('at least 1,500 fighters');
+      if (b < 42) need.push('a mass base of 42');
+      if ((Q.nd_cadres || 0) < 35) need.push('35 party cadres nationally');
+    }
+    return need.length ? 'Needs ' + need.join(', ') + '.' : '';
+  };
+  BK.frontUp = function (Q, id) {
+    if (BK.frontNeed(Q, id) !== '' || Q['fs_' + id] >= 3) return false;
+    Q['fs_' + id] += 1;
+    BK.log(Q, BK.frontById(id).name + ': ' + BK.STAGE_NAME[Q['fs_' + id]] + '.');
+    return true;
+  };
+  // the monthly war
+  BK.frontsTick = function (Q, rate) {
+    if (!Q.fronts_on) return;
+    BK.frontsReconcile(Q);
+    var d = Q.year * 100 + Q.month;
+    var afpBase = Q.demo ? 28 + (Q.afp_loyalty || 50) / 6 : 30 + (Q.regime_strength || 60) / 5;
+    var line = Q.nd_line || '';
+    BK.FRONTS.forEach(function (fr) {
+      var id = fr.id, s = Q['fs_' + id], f = Q['f_' + id], b = Q['fb_' + id], a = Q['fa_' + id];
+      var cap = BK.STAGE_CAP[s];
+      var r = rate * (0.85 + b / 45) * (1.2 - a / 200);
+      if (line == 'ppw') r *= 1.1;
+      if (line == 'insurrection') r *= (id == 'mindanao' ? 1.3 : 0.9);
+      if (line == 'legal') r *= 0.88;
+      var room = Math.min(1 - f / cap, 1 - (Q.fronts_sum || 0) / (Q.demo ? 30000 : 40000));
+      f = f * (1 + r * (room > 0 ? room : 0)) + (room < 0 ? room * f * 0.04 : 0);
+      if (s >= 1) f = Math.max(f, 15);
+      // the mass base follows the national movement, regional grievances and the guerrillas' presence
+      var bt = (Q.nd_mass_base || 15) + BK.frontMod(id, d) + s * 4 - a / 12 + 4 + (Q['fbx_' + id] || 0);
+      if (line == 'ppw') bt += 3;
+      b += (bt - b) * 0.03;
+      Q['fbx_' + id] = (Q['fbx_' + id] || 0) * 0.985;
+      // the army goes where the guerrillas are
+      var at = afpBase + f / 350 + s * 3 + (Q['fax_' + id] || 0);
+      a += (at - a) * 0.06;
+      Q['fax_' + id] = (Q['fax_' + id] || 0) * 0.95;
+      // the regional committees act on their own, too
+      var auto = Q.campaign == 'lp' ? 0.12 : 0.02;
+      if (s < 3 && BK.frontNeed(Q, id) === '' && Math.random() < auto) { s += 1; Q['fs_' + id] = s; BK.log(Q, fr.name + ': ' + BK.STAGE_NAME[s] + '.'); }
+      // a front that loses most of its fighters falls back a stage
+      if (s >= 1 && f < BK.STAGE_CAP[s - 1] * 0.3) { s -= 1; BK.log(Q, fr.name + ': the guerrillas are pushed back.'); }
+      Q['f_' + id] = f; Q['fb_' + id] = BK.clamp(b, 0, 100); Q['fa_' + id] = BK.clamp(a, 0, 100); Q['fs_' + id] = s;
+    });
+    Q.fronts_sum = BK.frontsTotal(Q);
+    Q.npa_strength = Q.fronts_sum;
+    Q.fronts_s3 = BK.FRONTS.filter(function (fr) { return Q['fs_' + fr.id] >= 3; }).length;
+    Q.fronts_s2 = BK.FRONTS.filter(function (fr) { return Q['fs_' + fr.id] >= 2; }).length;
+    // will the army launch an offensive?
+    if ((Q.afp_off_cool || 0) > 0) Q.afp_off_cool -= 1;
+    else if (!Q.afp_off_pending && Math.random() < 0.13) {
+      var best = null, bv = -1;
+      BK.FRONTS.forEach(function (fr) {
+        var v = Q['f_' + fr.id] * (1 + Q['fs_' + fr.id]) * (0.7 + Math.random() * 0.6);
+        if (v > bv) { bv = v; best = fr.id; }
+      });
+      if (best && Q['f_' + best] >= 150) { Q.afp_off_pending = 1; Q.afp_off_front = best; }
+    }
+    BK.frontsDisplay(Q);
+  };
+  BK.frontsDisplay = function (Q) {
+    if (!Q.fronts_on) return;
+    var rows = [];
+    BK.FRONTS.forEach(function (fr) {
+      var id = fr.id;
+      Q['fd_' + id] = (Math.round(Q['f_' + id] / 10) * 10) + ' fighters, ' +
+        BK.STAGE_NAME[Q['fs_' + id]] + ' · mass base ' + Math.round(Q['fb_' + id]) + ' · army pressure ' + Math.round(Q['fa_' + id]);
+      rows.push(Q['fd_' + id]);
+    });
+    Q.fronts_disp = rows.join('<br>');
+    if (Q.front_sel) {
+      var id = Q.front_sel, fr = BK.frontById(id);
+      Q.fr_name = fr.name;
+      Q.fr_f = Math.round(Q['f_' + id]);
+      Q.fr_b = Math.round(Q['fb_' + id]);
+      Q.fr_a = Math.round(Q['fa_' + id]);
+      Q.fr_stage = BK.STAGE_NAME[Q['fs_' + id]];
+      Q.fr_s = Q['fs_' + id];
+      Q.fr_cap = BK.STAGE_CAP[Q['fs_' + id]];
+      Q.fr_need = BK.frontNeed(Q, id);
+      Q.fr_can_up = (Q.fr_need === '' && Q.fr_s < 3) ? 1 : 0;
+      Q.fr_next = Q.fr_s < 3 ? BK.STAGE_NAME[Q.fr_s + 1] : '';
+    }
+    Q.afp_off_name = Q.afp_off_front ? BK.frontById(Q.afp_off_front).name : '';
+  };
+  // the player's orders to a front. Returns nothing; sets fr_result.
+  BK.frontAct = function (Q, act) {
+    var id = Q.front_sel, s = Q['fs_' + id], f = Q['f_' + id], b = Q['fb_' + id], a = Q['fa_' + id];
+    var res = '';
+    if (act == 'expand') {
+      var add = 25 + f * 0.05 * (b >= 25 ? 1 : 0.5);
+      Q['f_' + id] = f + add; Q['fax_' + id] = (Q['fax_' + id] || 0) + 3;
+      res = 'New squads are formed from the young men and women of the barrios: about ' + Math.round(add) + ' new fighters.';
+    } else if (act == 'mass') {
+      Q['fbx_' + id] = (Q['fbx_' + id] || 0) + 10; Q['fb_' + id] = BK.clamp(b + 5, 0, 100);
+      Q.nd_mass_base += 0.6;
+      res = 'Organising teams live in the barrios for months. Land rents and usury are cut by the people\'s own committees—the "minimum programme" of the agrarian revolution.';
+    } else if (act == 'up') {
+      if (BK.frontUp(Q, id)) {
+        Q.nd_cadres -= s == 2 ? 3 : 1;
+        res = s == 0 ? 'A guerrilla zone is declared: armed propaganda teams move from barrio to barrio.' :
+          (s == 1 ? 'The zone becomes a guerrilla base, with its own organs of political power, schools and clinics.' :
+          'The front consolidates its squads into regular companies able to fight the army in the field.');
+      } else res = 'The front is not ready.';
+    } else if (act == 'offensive') {
+      var power = f * (1 + 0.35 * s) * (0.5 + b / 100) * (0.75 + Math.random() * 0.5);
+      var army = a * 22 * (0.6 + (Q.demo ? (Q.afp_loyalty || 50) : (Q.regime_strength || 60)) / 100) * (0.75 + Math.random() * 0.5);
+      if (power >= army) {
+        var gain = 20 + f * 0.07;
+        Q['f_' + id] = f + gain; Q['fax_' + id] = (Q['fax_' + id] || 0) + 8;
+        if (Q.demo) { Q.auth_threat += 1; Q.democracy_health -= 0.5; } else { Q.regime_strength -= 1.2; }
+        Q.nd_mass_base += 0.5; Q.repression += 1;
+        res = 'The raid succeeds: an army detachment is overrun and its rifles carried off. About ' + Math.round(gain) + ' new fighters can be armed.';
+        Q.fr_won = 1;
+      } else {
+        var loss = f * 0.14;
+        Q['f_' + id] = f - loss; Q['fb_' + id] = BK.clamp(b - 4, 0, 100); Q['fax_' + id] = (Q['fax_' + id] || 0) + 4;
+        res = 'The attack fails. The army was waiting. We lose about ' + Math.round(loss) + ' fighters, and the barrios that sheltered them are punished.';
+        Q.fr_won = 0;
+      }
+    } else if (act == 'redeploy') {
+      var big = null, bf = 0;
+      BK.FRONTS.forEach(function (fr) { if (fr.id != id && Q['f_' + fr.id] > bf) { bf = Q['f_' + fr.id]; big = fr.id; } });
+      if (big) {
+        var mv = bf * 0.15;
+        Q['f_' + big] -= mv; Q['f_' + id] = f + mv * 0.9;
+        res = 'Veteran fighters from ' + BK.frontById(big).name + ' walk for weeks to reinforce this front: about ' + Math.round(mv) + ' of them arrive.';
+      }
+    }
+    Q.fronts_sum = BK.frontsTotal(Q);
+    Q.npa_strength = Q.fronts_sum;
+    Q.fr_result = res;
+    BK.frontsDisplay(Q);
+  };
+  // the army's offensive against a front: the player's response
+  BK.afpOffensive = function (Q, resp) {
+    var id = Q.afp_off_front, s = Q['fs_' + id], f = Q['f_' + id], b = Q['fb_' + id], a = Q['fa_' + id];
+    var res = '';
+    var power = f * (1 + 0.3 * s) * (0.5 + b / 100) * (0.7 + Math.random() * 0.6);
+    var army = (a + 15) * 30 * (0.7 + Math.random() * 0.6);
+    if (resp == 'fight') {
+      if (power >= army) {
+        Q['f_' + id] = f * 0.95; Q['fax_' + id] = (Q['fax_' + id] || 0) - 8; Q['fbx_' + id] = (Q['fbx_' + id] || 0) + 4;
+        if (!Q.demo) Q.regime_strength -= 1.5;
+        res = 'The guerrillas hold. The army\'s columns are ambushed on the trails and withdraw after weeks of losses. The barrios celebrate quietly.';
+        Q.afp_off_won = 1;
+      } else {
+        Q['f_' + id] = f * 0.72; Q['fb_' + id] = BK.clamp(b - 8, 0, 100);
+        if (s >= 2) Q['fs_' + id] = s - 1;
+        res = 'We stood and fought, and we lost. Whole companies are broken up; the survivors scatter into the mountains.';
+        Q.afp_off_won = 0;
+      }
+    } else if (resp == 'disperse') {
+      Q['f_' + id] = f * 0.93; Q['fb_' + id] = BK.clamp(b - 6, 0, 100);
+      res = 'The guerrillas break into small units and slip away. The army burns abandoned camps and punishes the barrios they leave behind.';
+    } else if (resp == 'counter') {
+      var other = null, of = -1;
+      BK.FRONTS.forEach(function (fr) { if (fr.id != id && Q['fs_' + fr.id] >= 1 && Q['f_' + fr.id] > of) { of = Q['f_' + fr.id]; other = fr.id; } });
+      Q['f_' + id] = f * 0.85; Q['fb_' + id] = BK.clamp(b - 4, 0, 100);
+      if (other) { Q['f_' + other] *= 1.06; Q['fax_' + other] = (Q['fax_' + other] || 0) - 6; if (!Q.demo) Q.regime_strength -= 0.8; }
+      res = 'While the army concentrates its battalions here, our units in ' + (other ? BK.frontById(other).name : 'other regions') + ' strike the garrisons left behind.';
+    } else {
+      // seen from outside: the army's offensive runs its course
+      if (power >= army) { Q['f_' + id] = f * 0.95; res = 'After months of operations, the army declares victory and withdraws. The guerrillas return.'; }
+      else { Q['f_' + id] = f * 0.8; Q['fb_' + id] = BK.clamp(b - 6, 0, 100); res = 'The offensive breaks up the guerrilla units in the region. Thousands of villagers are displaced.'; }
+    }
+    Q['fax_' + id] = (Q['fax_' + id] || 0) + 6;
+    Q.afp_off_pending = 0;
+    Q.afp_off_cool = 9 + Math.floor(Math.random() * 8);
+    Q.fronts_sum = BK.frontsTotal(Q);
+    Q.npa_strength = Q.fronts_sum;
+    Q.afp_result = res;
+    BK.frontsDisplay(Q);
+  };
+  // the strategic counteroffensive: can the NPA take power by force of arms?
+  BK.counterChance = function (Q) {
+    var power = 0;
+    BK.FRONTS.forEach(function (fr) { power += Q['f_' + fr.id] * (1 + 0.4 * Q['fs_' + fr.id]) * (0.5 + Q['fb_' + fr.id] / 100); });
+    var army = (Q.regime_strength || 50) * 600 + (Q.afp_loyalty || 50) * 250 + (Q.us_backing_marcos || 50) * 200 - (Q.military_reform || 0) * 150;
+    var p = BK.clamp((power / Math.max(1, army) - 0.95) * 0.55, 0.03, 0.75);
+    p += (Q.nd_unity - 60) / 300 - 0.04 * (Q.difficulty || 0);
+    if (Q.nd_line == 'insurrection') p += 0.06;
+    if (Q.nd_line == 'legal') p -= 0.05;
+    Q.counter_p = Math.round(BK.clamp(p, 0.02, 0.9) * 100);
+    return Q.counter_p;
+  };
+
+  // ===========================================================================
+  // MALACAÑANG MOVES: the regime is not a backdrop. Every few months the palace
+  // looks at who threatens it most and acts against them.
+  BK.PALACE = ['arrests', 'coopt', 'referendum', 'cronies', 'washington', 'paramilitary', 'hamlet', 'dpa', 'spectacle', 'concession'];
+  BK.palaceTick = function (Q) {
+    if (Q.palace_move || Q.game_over) return;
+    if ((Q.palace_cool || 0) > 0) { Q.palace_cool -= 1; return; }
+    var d = Q.year * 100 + Q.month;
+    var tLP = Q.moderate_opposition + Q.opposition_unity / 2 + Q.lp_org / 2 + Q.church_relation / 4;
+    var tND = Q.nd_mass_base * 1.2 + Q.npa_strength / 700 + Q.nd_cadres / 2;
+    var w = {
+      arrests: 1.2 + Math.max(tLP, tND) / 35,
+      coopt: 0.8 + Q.opposition_unity / 35 + Q.moderate_opposition / 60,
+      referendum: (d < 198101) ? 1.2 : (d < 198501 ? 0.4 : 0),
+      cronies: d >= 197501 ? 1 : 0,
+      washington: 0.6 + (Q.us_backing_marcos < 55 ? 1.6 : 0),
+      paramilitary: Q.fronts_on ? Q.npa_strength / 5000 : 0,
+      hamlet: (d >= 197601 && Q.fronts_on) ? Q.npa_strength / 8000 : 0,
+      dpa: (d >= 197801) ? Q.nd_cadres / 45 : 0,
+      spectacle: d < 198201 ? 0.9 : 0.2,
+      concession: Q.regime_strength < 50 ? 1.6 : 0.25
+    };
+    var tot = 0, k;
+    for (k in w) { if (d < (Q['pm_' + k + '_until'] || 0)) w[k] = 0; tot += w[k]; }
+    if (tot <= 0) return;
+    var r = Math.random() * tot;
+    for (k in w) { r -= w[k]; if (r <= 0) break; }
+    Q.palace_move = k;
+    Q.palace_target = tLP >= tND ? 'lp' : 'nd';
+    Q['pm_' + k + '_until'] = BK.addMonths(d, k == 'spectacle' ? 14 : (['arrests', 'coopt', 'washington'].indexOf(k) >= 0 ? 30 : 24));
+    Q.palace_cool = 4 + Math.floor(Math.random() * 4);
+    if (k == 'paramilitary' || k == 'hamlet') {
+      var best = null, bv = -1;
+      BK.FRONTS.forEach(function (fr) { var v = Q['f_' + fr.id] * (0.7 + Math.random() * 0.6); if (v > bv) { bv = v; best = fr.id; } });
+      Q.pm_front = best;
+      Q.pm_front_name = BK.frontById(best).name;
+    }
+  };
+
+  // ===========================================================================
+  // FACTION DEMANDS: the angriest faction asks for something.
+  BK.FNAMES = {old_guard: 'the Old Guard', young_turks: 'the Young Turks', libertarians: 'the civil libertarians',
+    visayan: 'the Visayan bloc', central: 'the central leadership', urban: 'the urban organisers',
+    mindanao_c: 'the Mindanao Commission', legal: 'the legal organisers'};
+  BK.factionTick = function (Q) {
+    if (Q.fdemand || Q.game_over || (Q.time || 0) < 4 || !Q.factions) return;
+    if ((Q.fdemand_cool || 0) > 0) { Q.fdemand_cool -= 1; return; }
+    var best = null, bd = 0;
+    Q.factions.forEach(function (f) {
+      var d = (Q[f + '_dissent'] || 0) * (0.8 + Math.random() * 0.4);
+      if (d > bd) { bd = d; best = f; }
+    });
+    if (!best || Q[best + '_dissent'] < 22 || Math.random() > (Q.demo ? 0.2 : 0.28)) return;
+    Q.fdemand = best;
+    Q.fd_era = Q.phase2 ? 'ml' : (Q.demo ? 'dem' : 'pre');
+    Q.fdemand_cool = 9;
+    BK.factionDisplay(Q);
+  };
+  BK.factionDisplay = function (Q) {
+    if (!Q.fdemand) return;
+    var n = BK.FNAMES[Q.fdemand] || 'a faction';
+    Q.fd_name = n;
+    Q.fd_name_cap = n.charAt(0).toUpperCase() + n.slice(1);
+    Q.fd_dissent = Math.round(Q[Q.fdemand + '_dissent'] || 0);
+  };
+  BK.factionRefuse = function (Q) {
+    var f = Q.fdemand;
+    Q.fd_walkout = 0;
+    if ((Q[f + '_dissent'] || 0) >= 40) {
+      Q.fd_walkout = 1;
+      Q[f + '_strength'] = Math.max(5, Q[f + '_strength'] * 0.6);
+      Q[f + '_dissent'] = 15;
+      if (Q.campaign == 'lp') {
+        if (Q.phase2) { Q.lp_org -= 6; Q.opposition_unity -= 3; }
+        else { Q.lp_swing -= 1.5; Q.resources -= 1; }
+      } else {
+        Q.nd_cadres -= 5; Q.nd_unity -= 6; Q.npa_strength *= 0.97;
+      }
+      BK.log(Q, BK.FNAMES[f] + ' walk out.');
+    } else {
+      Q[f + '_dissent'] += 8;
+      Q.factions.forEach(function (g) { if (g != f) Q[g + '_dissent'] = Math.max(0, Q[g + '_dissent'] - 2); });
+    }
+    Q.fdemand = '';
+    BK.dissent(Q);
   };
 
   root.BK = BK;
