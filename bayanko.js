@@ -578,6 +578,7 @@
       if (Q[t] > 0) Q[t] -= 1;
     }
     BK.factionTick(Q);
+    BK.opDecay(Q);
 
     // ---------- economy ----------
     var base = BK.ECONOMY[Q.year] || [8, 4];
@@ -1176,6 +1177,349 @@
     }
     Q.fdemand = '';
     BK.dissent(Q);
+  };
+
+  // ===========================================================================
+  // OPERATIONS: every card action is planned, carried out, and can go wrong.
+  // The player picks an approach (careful, standard, bold); the odds depend on
+  // the state of the country and of our own organisation; the result scales
+  // the action's gains and costs, and failures and triumphs have sequels.
+  BK.OP_SKIP = {month_actions: 1, last_advisor_action: 1, advisor_action_timer: 1, time: 1, date: 1,
+    year: 1, month: 1, front_sel: 1};
+  BK.OP_DIR = {
+    moderate_opposition: [1, 0], opposition_unity: 1, lp_org: 1, lp_mil: 1, lp_swing: 1, np_swing: -1,
+    np_rebels: 1, np_machine: -1, marcos_approval: -1, ml_plan: -1, ml_pretext: -1, ml_exposed: 1,
+    pro_democracy: 1, press_strength: 1, church_relation: 1, intel: 1, left_relation: 1,
+    business_relation: [1, 0], lopez_relation: 1, us_relation: [1, 0], us_backing_marcos: -1, us_pressure: -1,
+    regime_strength: -1, repression: -1, democracy_health: 1, auth_threat: -1, gov_approval: [1, 0],
+    afp_loyalty: -1, military_constitutionalism: 1, military_reform: 1, ver_influence: -1,
+    enrile_influence: -1, imelda_influence: -1, mindanao_tension: -1, student_mobilization: 1,
+    student_radicalism: [-1, 1], cpp_militancy: [-1, 0], npa_strength: [0, 1], nd_mass_base: [0, 1],
+    nd_cadres: [0, 1], nd_unity: [0, 1], nd_prep: [0, 1], nd_purge: -1, land_reform_level: 1,
+    land_reform_support: 1, concon_ban_marcos: 1, concon_independent: 1, concon_parliamentary: -1,
+    court_review: 1, detainees: -1, donations: 1, inflation_mod: -1, growth_mod: 1, poll_watchers: 1,
+    resources: 1
+  };
+  BK.opDir = function (Q, k) {
+    if (BK.OP_SKIP[k] || /_timer$/.test(k) || /_strength$/.test(k) && k != 'npa_strength' &&
+      k != 'press_strength' && k != 'regime_strength') return 0;
+    var v = BK.OP_DIR[k];
+    if (v !== undefined) return typeof v == 'object' ? (Q.campaign == 'lp' ? v[0] : v[1]) : v;
+    if (/_dissent$/.test(k)) return -1;
+    if (/_lp$/.test(k)) return 1;
+    if (/_np$/.test(k)) return -1;
+    return 0;
+  };
+  BK.VNAME = {
+    moderate_opposition: 'Moderate opposition', opposition_unity: 'Opposition unity', lp_org: 'LP organisation',
+    lp_mil: 'Officer contacts', lp_swing: 'LP support', np_swing: 'NP support', np_rebels: 'NP dissidents',
+    np_machine: 'NP machine', marcos_approval: 'Marcos approval', ml_plan: 'Martial law plan',
+    ml_pretext: 'Pretext for martial law', ml_exposed: 'Plot exposed', pro_democracy: 'Faith in democracy',
+    press_strength: 'Free press', church_relation: 'Church ties', intel: 'Intelligence',
+    left_relation: 'Ties with the left', business_relation: 'Business ties', lopez_relation: 'Lopez ties',
+    us_relation: 'Ties with Washington', us_backing_marcos: 'US backing for Marcos', us_pressure: 'US tilt to Marcos',
+    regime_strength: 'Regime strength', repression: 'Repression', democracy_health: 'Health of democracy',
+    auth_threat: 'Authoritarian threat', gov_approval: 'Government approval', afp_loyalty: 'AFP loyalty to Marcos',
+    military_constitutionalism: 'Constitutionalist officers', military_reform: 'Military reformists',
+    ver_influence: 'Ver influence', enrile_influence: 'Enrile influence', imelda_influence: 'Imelda influence',
+    mindanao_tension: 'Mindanao tension', student_mobilization: 'Student mobilisation',
+    student_radicalism: 'Student radicalism', cpp_militancy: 'CPP militancy', npa_strength: 'NPA fighters',
+    nd_mass_base: 'Mass base', nd_cadres: 'Cadres', nd_unity: 'Party unity', nd_prep: 'Underground readiness',
+    nd_purge: 'Purge fever', land_reform_level: 'Land reform', land_reform_support: 'Support for land reform',
+    concon_ban_marcos: 'Con-Con: ban on Marcos', concon_independent: 'Con-Con independents',
+    concon_parliamentary: 'Con-Con: parliamentary bloc', court_review: 'Judicial independence',
+    detainees: 'Political detainees', donations: 'Yearly contributions', inflation_mod: 'Inflation pressure',
+    growth_mod: 'Growth', poll_watchers: 'Poll-watchers', resources: 'Funds',
+    north_lp: 'LP in the North', central_lp: 'LP in Central Luzon', manila_lp: 'LP in Manila',
+    south_lp: 'LP in the South', visayas_lp: 'LP in the Visayas', mindanao_lp: 'LP in Mindanao'
+  };
+  BK.vname = function (k) {
+    if (BK.VNAME[k]) return BK.VNAME[k];
+    var m = /^(.*)_dissent$/.exec(k);
+    if (m) { var n = BK.FNAMES[m[1]] || m[1]; return 'Discontent of ' + n; }
+    return null;
+  };
+  BK.OPA = {c: {g: 0.6, b: 0.5, dp: 0.22, cx: 0.2}, s: {g: 1, b: 1, dp: 0, cx: 0.55},
+    b: {g: 1.7, b: 1.3, dp: -0.16, cx: 0.85}};
+  BK.opHeat = function (Q) {
+    if (Q.demo) return Math.max(0, 100 - (Q.democracy_health || 60)) * 0.7 + (Q.auth_threat || 0) * 0.3;
+    if (Q.phase2) return Q.repression || 0;
+    return (Q.habeas_suspended ? 25 : 0) + (Q.ml_pretext || 0) * 0.6;
+  };
+  BK.opOrg = function (Q) {
+    if (Q.campaign == 'nd') return ((Q.nd_mass_base || 0) + (Q.nd_cadres || 0) + (Q.nd_unity || 50)) / 3;
+    if (Q.phase2) return ((Q.moderate_opposition || 0) + (Q.lp_org || 0) + (Q.opposition_unity || 0)) / 3;
+    return ((Q.lp_org || 40) + (Q.opposition_unity || 40) + (Q.pro_democracy || 50)) / 3;
+  };
+  BK.STYLES = {
+    street: {noun: 'the demonstration', cx: 'arrests',
+      plan: 'How hard do we push? A disciplined crowd is safer; a defiant one is louder.',
+      odds: function (Q, o, h) { return 0.66 + (o - 40) / 220 - (h - 30) / 170; },
+      great: ['The crowd is far bigger than anyone dared hope. Even the palace papers have to print the photographs.',
+        'It becomes the event of the season: people who have never marched before join in from the sidewalks.'],
+      ok: ['It goes off as planned: a good crowd, good speeches, and no one hurt.',
+        'The turnout is solid and the message gets through.'],
+      mixed: ['The turnout is thinner than we hoped, and half the press coverage is about the traffic.',
+        'Rain, a late permit and nervous marshals: it happens, but it does not catch fire.'],
+      bad: ['It goes wrong. Truncheons, tear gas and a line of trucks: several of our people are taken away.',
+        'Provocateurs throw stones, the police charge, and the papers blame us for the violence.']},
+    organize: {noun: 'our organising drive', cx: 'mole',
+      plan: 'How fast do we build? Careful recruitment is slow; a big drive grows quickly but lets anyone in.',
+      odds: function (Q, o, h) { return 0.72 + (o - 40) / 260 - (h - 30) / 260; },
+      great: ['The work takes on a life of its own: new chapters form without our asking.',
+        'Word spreads from barrio to barrio, and our organisers cannot keep up with the requests.'],
+      ok: ['Patient work, and it shows: new members, new chapters, new leaders.',
+        'The network grows by the steady, unglamorous methods that always work.'],
+      mixed: ['People come to the first meeting and fewer to the second.',
+        'Some progress, but local rivalries eat up much of the effort.'],
+      bad: ['Something is wrong: meetings are raided, and some of the new recruits ask too many questions.',
+        'The drive stalls. Local bosses and the constabulary have been warned, and they knew exactly where to look.']},
+    media: {noun: 'the story', cx: 'libel',
+      plan: 'How far do we go? Careful reporting is safe; naming names hits harder, if it holds up.',
+      odds: function (Q, o, h) {
+        var p = Q.campaign == 'lp' ? (Q.press_strength || 40) : (Q.nd_mass_base || 30) + 10;
+        return 0.64 + (p - 40) / 220 - (h - 30) / 200; },
+      great: ['It lands like a bomb. Everyone is talking about it, and the palace denial only spreads it further.',
+        'Copies are passed hand to hand until they fall apart; it is read aloud in jeepneys and parishes.'],
+      ok: ['It is read, discussed and remembered.', 'The message gets out, and it hits home.'],
+      mixed: ['It is noticed, but a celebrity scandal pushes it off the front pages within a day.',
+        'Some people read it; most do not. The palace does not even bother to reply.'],
+      bad: ['One detail is wrong, and Malacañang pounces: the whole thing is denounced as a lie.',
+        'Copies are seized and the printers are visited by men from Camp Crame.']},
+    coalition: {noun: 'the talks', cx: 'rift',
+      plan: 'How public do we make it? Quiet talks risk little; a grand public pact can transform the field, or blow up.',
+      odds: function (Q, o, h) {
+        var u = Q.campaign == 'lp' ? (Q.opposition_unity || 40) : ((Q.nd_unity || 50) + (Q.left_relation || 40)) / 2;
+        return 0.63 + (u - 45) / 180 - (Q.dissent_percent || 0) / 300; },
+      great: ['Old enemies shake hands in front of the cameras, and mean it. It feels like the beginning of something.',
+        'The meeting goes better than anyone expected: real commitments, and a joint statement nobody leaks against.'],
+      ok: ['An understanding is reached. It will need tending, but it holds.',
+        'Hard bargaining, then agreement: everyone gets something.'],
+      mixed: ['Polite talks, vague communiqués, no real commitments.',
+        'The others listen, take notes, and promise to consult their people.'],
+      bad: ['The talks collapse in recriminations, and both sides brief the press against each other.',
+        'Someone leaks our offer before it is made. Our allies feel used.']},
+    money: {noun: 'the money', cx: 'scandal', free: 1,
+      plan: 'Whose money do we take? Clean money is scarce; the big donors always want something back.',
+      odds: function (Q, o, h) { return 0.72 - h / 450 + (o - 40) / 400; },
+      great: ['The donors are generous beyond expectation, and ask for nothing in writing.',
+        'Money comes in from people we never thought would give.'],
+      ok: ['The money comes in, more or less as promised.', 'Enough to keep going for a few more months.'],
+      mixed: ['Pledges are made; much less is actually paid.', 'Half the money comes, late, with conditions.'],
+      bad: ['The money comes, and so do questions about where it came from.',
+        'A donor talks to the wrong people. The papers want to know who is paying for us.']},
+    foreign: {noun: 'our foreign campaign', cx: 'puppet',
+      plan: 'How loudly do we appeal abroad? Quiet diplomacy is safe; a public campaign can embarrass the palace, or make us look like foreign tools.',
+      odds: function (Q, o, h) {
+        var r = Q.campaign == 'lp' ? (Q.us_relation || 50) : 45;
+        return 0.62 + (r - 50) / 200 + (Q.date >= 197701 && Q.date < 198101 ? 0.08 : 0) + (Q.ninoy_dead ? 0.06 : 0); },
+      great: ['Doors open that had been closed for years. Our case is heard at the highest levels.',
+        'The foreign press takes up our cause, and the embassy cables home in alarm.'],
+      ok: ['We are listened to, and our case is put on record.', 'Useful meetings; useful friends.'],
+      mixed: ['Sympathetic nods, and nothing more. Our hosts have other priorities.',
+        'A brief mention in the foreign papers, quickly forgotten.'],
+      bad: ['Malacañang turns it against us: proof, it says, that we take orders from foreigners.',
+        'Our appeal is leaked in a distorted form, and it embarrasses our friends abroad.']},
+    church: {noun: 'our appeal to the Church', cx: 'rift',
+      plan: 'How hard do we press the Church? The bishops move slowly; push too hard and they close ranks.',
+      odds: function (Q, o, h) { return 0.68 + ((Q.church_relation || 50) - 50) / 180; },
+      great: ['A pastoral letter is read from every pulpit in the land on Sunday.',
+        'The bishops speak with one voice, and it is our voice.'],
+      ok: ['The priests and nuns we work with are steady, and the hierarchy does not stop them.',
+        'Quiet progress: a parish here, a diocese there.'],
+      mixed: ['The Cardinal counsels patience. Some priests help; others warn their flocks against politics.',
+        'Sympathy, prayers and caution.'],
+      bad: ['A conservative bishop denounces "politicians in cassocks", and the hierarchy distances itself from us.',
+        'We have pushed too hard. The Church closes ranks and tells us to stay out of the sacristy.']},
+    military: {noun: 'our contacts in the armed forces', cx: 'exposed',
+      plan: 'How high do we reach? One trusted officer is safe; going to the commanders can change everything, if no one talks.',
+      odds: function (Q, o, h) {
+        return 0.58 + ((Q.military_constitutionalism || 30) - 35) / 180 - ((Q.ver_influence || 40) - 40) / 250 - h / 500; },
+      great: ['A senior officer meets us, listens, and says: "We will not fire on our own people."',
+        'More officers than we expected want to talk. The army is not one thing.'],
+      ok: ['A few officers are willing to keep in touch. That is how it starts.', 'Discreet meetings, useful contacts.'],
+      mixed: ['The officers listen politely, and say nothing that could be used against them.',
+        'A colonel is sympathetic, but transferred to Jolo the next month.'],
+      bad: ['Military intelligence knew about the meeting before it happened.',
+        'One of the officers reports the conversation to his superiors.']},
+    legislative: {noun: 'the bill', cx: 'rift',
+      plan: 'How do we get the votes? Consensus takes the teeth out of it; hardball costs money and goodwill.',
+      odds: function (Q, o, h) {
+        if (Q.demo) return 0.6 + ((Q.gov_approval || 50) - 50) / 200 + ((Q.democracy_health || 60) - 60) / 300;
+        return 0.6 + ((Q.np_rebels || 0) - 20) / 200 + ((Q.lp_org || 40) - 40) / 300; },
+      great: ['It passes with votes to spare, and a dozen Nacionalistas take the floor to praise it.',
+        'A triumph of the floor: the administration bloc splits, and we win it handsomely.'],
+      ok: ['It goes through after a long night of amendments.', 'The votes are there, just.'],
+      mixed: ['It passes in a watered-down form, after the committee has finished with it.',
+        'A partial win: the principle survives, most of the substance does not.'],
+      bad: ['It fails on the floor. Two of our own are absent; the administration whips smile.',
+        'The bill dies in committee, and our allies are blamed for the deals made to save it.']},
+    armed: {noun: 'the operation', cx: 'ambush',
+      plan: 'How big a blow? Small units are hard to catch; a concentrated force hits harder and can be trapped.',
+      odds: function (Q, o, h) {
+        return 0.62 + ((Q.nd_mass_base || 30) - 35) / 220 + ((Q.nd_cadres || 30) - 35) / 260 - (h - 30) / 300 -
+          (Q.afp_off_cool > 0 ? 0 : 0.02); },
+      great: ['A clean victory: rifles captured, no losses, and the barrios cheer the returning squads.',
+        'The army post falls without a shot; the soldiers surrender their rifles and are sent home.'],
+      ok: ['The operation succeeds, at a small cost.', 'The plan holds; the squads withdraw in good order.'],
+      mixed: ['The target was warned; the squads withdraw with little to show.',
+        'Some rifles, some casualties, and an angry army sweeping the area afterwards.'],
+      bad: ['An ambush. The column is caught on open ground, and the survivors scatter into the hills.',
+        'The army was waiting for us. We lose good comrades and the rifles they carried.']},
+    intel: {noun: 'our sources', cx: 'mole',
+      plan: 'How close do we get? Listening is safe; planting someone inside tells us more, until they are caught.',
+      odds: function (Q, o, h) { return 0.66 + ((Q.intel || 30) - 35) / 200 - (h - 30) / 300; },
+      great: ['A goldmine: documents, names, dates.', 'Our source has access we never expected.'],
+      ok: ['Useful information, carefully confirmed.', 'We learn enough to stay a step ahead.'],
+      mixed: ['Rumours, mostly. Some of it may even be true.', 'Our sources are nervous and say little.'],
+      bad: ['Our source has been turned. What he has been telling us, and what he has been telling them, no one knows.',
+        'One of our people is followed home.']},
+    campaign: {noun: 'the campaign', cx: 'goons',
+      plan: 'How do we campaign? Working our own leaders is cheap; a full blitz wins votes and draws the goons.',
+      odds: function (Q, o, h) {
+        return 0.68 + ((Q.lp_org || 40) - 40) / 250 - ((Q.np_machine || 50) - 50) / 250 - h / 600; },
+      great: ['The plaza overflows. Local leaders who had been sitting on the fence come to shake our hands.',
+        'A wave: the crowds grow at every stop.'],
+      ok: ['Good crowds and useful handshakes.', 'The leaders we needed to see are seen.'],
+      mixed: ['Thin crowds; the local boss has given everyone a holiday elsewhere.',
+        'The tour is mostly rain and flat tyres.'],
+      bad: ['Goons break up the rally; a grenade goes off near the stage.',
+        'The local warlord makes it clear that we are not welcome, and our local leaders get the message.']}
+  };
+  BK.pct = function (p) { return Math.round(p * 20) * 5; };
+  BK.opOdds = function (Q, style, appr) {
+    var S = BK.STYLES[style] || BK.STYLES.organize;
+    var p = S.odds(Q, BK.opOrg(Q), BK.opHeat(Q)) - 0.04 * (Q.difficulty || 0);
+    p += BK.OPA[appr].dp;
+    return BK.clamp(p, appr == 'c' ? 0.15 : 0.05, appr == 'c' ? 0.96 : (appr == 'b' ? 0.85 : 0.92));
+  };
+  BK.opPlan = function (Q, key, style, need) {
+    var S = BK.STYLES[style] || BK.STYLES.organize;
+    if (!Q.opuse) Q.opuse = {};
+    var u = Q.opuse[key] || 0;
+    var pc = BK.pct(BK.opOdds(Q, style, 'c')), ps = BK.pct(BK.opOdds(Q, style, 's')), pb = BK.pct(BK.opOdds(Q, style, 'b'));
+    var h = BK.opHeat(Q), o = BK.opOrg(Q), notes = [];
+    if (h >= 55) notes.push('The danger right now is high.');
+    else if (h <= 20) notes.push('The authorities are not paying much attention to us right now.');
+    if (o >= 55) notes.push('Our organisation is strong enough to carry it.');
+    else if (o <= 25) notes.push('Our organisation is thin; anything ambitious is a gamble.');
+    if (u >= 1.5) notes.push('We have done this too often lately: people are tired of it, and the gains will be much smaller.');
+    else if (u >= 0.6) notes.push('We did this recently; the gains will be smaller.');
+    Q.op_plan = S.plan + (notes.length ? ' ' + notes.join(' ') : '');
+    Q.op_pc = pc + '% chance it goes well. Smaller gains, half the costs, little that can go wrong.';
+    Q.op_ps = ps + '% chance it goes well. The usual gains and costs.';
+    Q.op_pb = pb + '% chance it goes well. Far bigger gains and bigger costs; failure has consequences.' +
+      (S.free ? '' : ' Costs 1 extra fund.');
+  };
+  BK.opRun = function (Q, key, appr, style, fixed, fn) {
+    var S = BK.STYLES[style] || BK.STYLES.organize, A = BK.OPA[appr] || BK.OPA.s;
+    if (!Q.opuse) Q.opuse = {};
+    var p = BK.opOdds(Q, style, appr);
+    var snap = {}, k;
+    for (k in Q) if (typeof Q[k] == 'number') snap[k] = Q[k];
+    fn(Q);
+    var r = Math.random(), tier;
+    if (r < p) tier = (r < p * (appr == 'b' ? 0.35 : (appr == 's' ? 0.15 : 0.05))) ? 'great' : 'ok';
+    else if (r < p + (1 - p) * 0.55) tier = 'mixed';
+    else tier = 'bad';
+    var fat = 1 / (1 + 0.45 * (Q.opuse[key] || 0));
+    var gm = A.g * {great: 1.35, ok: 1, mixed: 0.4, bad: 0}[tier] * fat;
+    var bm = A.b * (tier == 'bad' ? 1.5 : 1);
+    var fx = (fixed || '').split(',');
+    for (k in snap) {
+      if (typeof Q[k] != 'number' || fx.indexOf(k) >= 0) continue;
+      var d = Q[k] - snap[k];
+      if (!d) continue;
+      var dir = BK.opDir(Q, k);
+      if (!dir) continue;
+      if (k == 'resources') {
+        if (d > 0) Q[k] = snap[k] + Math.round(d * gm);
+        continue;
+      }
+      Q[k] = snap[k] + d * (d * dir > 0 ? gm : bm);
+    }
+    if (appr == 'b' && !S.free) Q.resources -= 1;
+    if (tier == 'bad') BK.opPenalty(Q, style);
+    Q.opuse[key] = (Q.opuse[key] || 0) + 1;
+    // sequels
+    var cx = S.cx;
+    if (tier == 'bad' && Math.random() < A.cx && !(Q['cx_' + cx] > 0)) {
+      Q['cx_' + cx] = BK.addMonths(Q.date, 1 + Math.floor(Math.random() * 2));
+      Q['cxn_' + cx] = S.noun;
+    }
+    if (tier == 'great' && Math.random() < 0.6 && !(Q.cx_momentum > 0)) {
+      Q.cx_momentum = BK.addMonths(Q.date, 1);
+      Q.cxn_momentum = S.noun;
+      Q.cx_mstyle = style;
+    }
+    Q.op_tier = tier;
+    var list = S[tier];
+    Q.op_out = {great: 'A triumph. ', ok: 'Success. ', mixed: 'A mixed result. ', bad: 'It backfires. '}[tier] +
+      list[Math.floor(Math.random() * list.length)];
+    Q.op_fx = BK.opFx(Q, snap);
+  };
+  // small immediate costs when an action backfires
+  BK.opPenalty = function (Q, style) {
+    var lp = Q.campaign == 'lp';
+    if (style == 'street' || style == 'campaign') {
+      if (lp) { if (Q.phase2) { Q.moderate_opposition -= 1; Q.repression += 1; } else Q.lp_swing -= 0.5; }
+      else { Q.nd_cadres -= 1; Q.repression = (Q.repression || 0) + (Q.phase2 ? 1 : 0); }
+    } else if (style == 'organize' || style == 'intel') {
+      if (lp) Q.lp_org -= 1; else Q.nd_cadres -= 1;
+    } else if (style == 'media') {
+      if (lp) Q.press_strength -= 1; else Q.nd_mass_base -= 0.5;
+    } else if (style == 'coalition' || style == 'church' || style == 'legislative') {
+      Q.opposition_unity -= 1;
+      if (!lp) Q.nd_unity -= 1;
+    } else if (style == 'money') {
+      if (lp) Q.marcos_approval += 0.5; else Q.nd_mass_base -= 0.5;
+    } else if (style == 'foreign') {
+      if (lp) Q.us_relation -= 1; else Q.nd_unity -= 0.5;
+    } else if (style == 'military') {
+      Q.military_constitutionalism -= 1;
+    } else if (style == 'armed') {
+      Q.npa_strength *= 0.985;
+    }
+  };
+  BK.opFx = function (Q, snap) {
+    var good = [], bad = [];
+    for (var k in snap) {
+      if (typeof Q[k] != 'number') continue;
+      var d = Q[k] - snap[k], n = BK.vname(k);
+      if (!n) continue;
+      var dir = BK.opDir(Q, k) || 1;
+      var v = Math.abs(d) >= 10 ? Math.round(d) : Math.round(d * 2) / 2;
+      if (!v) continue;
+      var s = n + ' ' + (v > 0 ? '+' : '') + v;
+      if (d * dir > 0) good.push(s); else bad.push(s);
+    }
+    if (!good.length && !bad.length) return 'No measurable effect.';
+    return (good.length ? 'Gains: ' + good.join(', ') + '.' : 'No gains.') + (bad.length ? ' Costs: ' + bad.join(', ') + '.' : '');
+  };
+  // sequels: helpers for the follow-up events
+  BK.cxStart = function (Q, k) {
+    Q['cx_' + k] = 0;
+    var f = Q.factions && Q.factions.length ? Q.factions[Math.floor(Math.random() * Q.factions.length)] : '';
+    Q.cx_fac = f;
+    Q.cx_fac_name = BK.FNAMES[f] || 'our own people';
+    Q.cx_snap = {};
+    for (var key in Q) if (typeof Q[key] == 'number') Q.cx_snap[key] = Q[key];
+  };
+  BK.cxRoll = function (Q, p) {
+    Q.cx_win = Math.random() < p ? 1 : 0;
+    return Q.cx_win;
+  };
+  BK.cxDone = function (Q) {
+    Q.cx_fx = Q.cx_snap ? BK.opFx(Q, Q.cx_snap) : '';
+    Q.cx_snap = null;
+    BK.dissent(Q);
+  };
+  BK.opDecay = function (Q) {
+    if (!Q.opuse) return;
+    for (var k in Q.opuse) {
+      Q.opuse[k] *= 0.88;
+      if (Q.opuse[k] < 0.05) delete Q.opuse[k];
+    }
   };
 
   root.BK = BK;
